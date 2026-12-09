@@ -6,6 +6,9 @@ const NOW = 1_800_000_000_000
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 
+// The plugin's skill is its slash command: `/frogger` runs it under this name.
+const SKILL = 'frogger:frogger'
+
 // What the engine stamps on a command Jonah types.
 const TYPED = { origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
 
@@ -20,11 +23,23 @@ function world(on: On, env: Record<string, string> = {}) {
     requests: [] as string[],
     aborted: [] as string[],
     submitted: [] as string[],
+    // Commands that reached the engine beneath the mod (the skill loading), and tools it registered.
+    commands: [] as { command: string; args: string }[],
+    tools: [] as string[],
+    refuseTools: [] as string[],
   }
   mock.env(on, env)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
-  on('tool.register', (_, e) => ({ value: { tool: `mcp__frogger__${e.name}` } }))
+  on('tool.register', (_, e) => {
+    if (w.refuseTools.includes(e.name)) throw new Error(`refused ${e.name}`)
+    w.tools.push(e.name)
+    return { value: { tool: `mcp__frogger__${e.name}` } }
+  })
+  on('command.run', (_, e) => {
+    w.commands.push({ command: e.command, args: e.args })
+    return { text: '' }
+  })
   on('ui.log', () => ({ value: undefined }))
   on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: w.readings } }))
   on('turn.abort', (_, e) => {
@@ -75,23 +90,31 @@ test('while Frogger is off, a request past the hard stop goes to the model and n
 
 // Jonah types `/frogger <goal>`; the agent, following the skill, starts the run once "done" is clear.
 async function turnOn($: Engine, clock: MockClock, goal = 'ship issue 412: done when its PR is open and CI is green') {
-  const ran = await $.command.run({ command: 'frogger', args: goal, ...TYPED })
+  const ran = await $.command.run({ command: SKILL, args: goal, ...TYPED })
   await clock.settle()
   const started = await $.tool.call({ tool: 'mcp__frogger__frogger_start', goal })
   return { ran, started }
 }
 
-test('/frogger hands the goal to the skill, and the agent turns Frogger on', async ($, on) => {
+test('/frogger loads the skill with the goal, and the agent turns Frogger on', async ($, on) => {
   const w = world(on)
   const clock = mock.clock(on, { now: NOW })
   await start($)
 
   const { started } = await turnOn($, clock, 'ship issue 412')
 
-  expect(w.submitted).toHaveLength(1)
-  expect(w.submitted[0]).toContain('frogger skill')
-  expect(w.submitted[0]).toContain('ship issue 412')
+  expect(w.commands).toEqual([{ command: SKILL, args: 'ship issue 412' }])
+  expect(w.tools).toEqual(['frogger_start', 'frogger_done'])
   expect(started).toMatchObject({ result: expect.stringContaining('Frogger is on') })
+})
+
+test('a refused tool registration does not stop the other from registering', async ($, on) => {
+  const w = world(on)
+  mock.clock(on, { now: NOW })
+  w.refuseTools = ['frogger_start']
+  await start($)
+
+  expect(w.tools).toEqual(['frogger_done'])
 })
 
 test('at the 5-hour hard stop the model request is refused and the turn is cancelled', async ($, on) => {
@@ -276,11 +299,12 @@ test('/frogger off ends a paused run: no wake comes, and requests go to the mode
   await request($, 't1')
   const before = w.submitted.length
 
-  const off = await $.command.run({ command: 'frogger', args: 'off', ...TYPED })
+  const off = await $.command.run({ command: SKILL, args: 'off', ...TYPED })
   const response = await request($, 't2')
   await clock.set(reset + HOUR)
 
   expect(off.text).toMatch(/Frogger is off/)
+  expect(w.commands.filter(c => c.args === 'off')).toEqual([])
   expect(response.answer).toBe('working')
   expect(w.submitted).toHaveLength(before)
 })
@@ -290,11 +314,12 @@ test('/frogger off with no run on says so and does nothing', async ($, on) => {
   const clock = mock.clock(on, { now: NOW })
   await start($)
 
-  const off = await $.command.run({ command: 'frogger', args: 'off', ...TYPED })
+  const off = await $.command.run({ command: SKILL, args: 'off', ...TYPED })
   await clock.settle()
 
   expect(off.text).toMatch(/Frogger isn't on/)
-  expect(w.submitted).toEqual([])
+  expect(w.commands).toEqual([])
+  expect(w.requests).toEqual([])
 })
 
 test('FROGGER_TEST_THRESHOLDS moves the hard stops, for a hand run', async ($, on) => {

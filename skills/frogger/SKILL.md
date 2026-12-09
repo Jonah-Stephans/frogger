@@ -10,8 +10,9 @@ and whatever skill they paired it with.
 
 ## Start the run
 
-1. Find the goal: what the user gave `/frogger`, or the work already under way in this conversation when they
-   asked partway through.
+1. Find the goal. What the user typed after `/frogger`, if anything: $ARGUMENTS
+
+   With nothing there, the goal is the work already under way in this conversation.
 2. Make sure you know what "done" means: the point where you can say the goal is met. If the goal doesn't make
    that clear, ask the user and wait for the answer before starting. Don't guess.
 3. Call `frogger_start` with the goal and what counts as done, in one sentence or two. Then start the work.

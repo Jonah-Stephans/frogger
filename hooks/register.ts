@@ -138,50 +138,41 @@ function pausedText(pause: Pause) {
 const wakeText = (pause: Pause, goal: string) =>
   `Frogger woke this session: ${windowsText(pause.windows)} open again. Carry on toward the goal: ${goal}`
 
-const startedPrompt = (goal: string) =>
-  [
-    'Run this with Frogger. Load the frogger skill (the Skill tool, `frogger:frogger`) and follow it, starting the run',
-    `with frogger_start once "done" is clear. The goal: ${goal || 'the work in this conversation so far.'}`,
-  ].join(' ')
+const TOOLS = [
+  {
+    name: 'frogger_start',
+    description:
+      'Starts a Frogger run toward a goal, once the frogger skill has made sure what "done" means. Pass the goal and what done means.',
+    inputSchema: {
+      type: 'object',
+      properties: { goal: { type: 'string', description: 'The goal and what counts as done' } },
+      required: ['goal'],
+    },
+  },
+  { name: 'frogger_done', description: 'Ends the Frogger run: call it once the goal is met.' },
+]
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
-    await $.command.register({
-      name: 'frogger',
-      description: 'Run this session to its goal without paying for overage. /frogger off ends the run.',
-      argumentHint: '[goal] | off',
-      immediate: true,
-    })
-    await $.tool.register({
-      name: 'frogger_start',
-      description:
-        'Starts a Frogger run toward a goal, once the frogger skill has made sure what "done" means. Pass the goal and what done means.',
-      inputSchema: {
-        type: 'object',
-        properties: { goal: { type: 'string', description: 'The goal and what counts as done' } },
-        required: ['goal'],
-      },
-    })
-    await $.tool.register({
-      name: 'frogger_done',
-      description: 'Ends the Frogger run: call it once the goal is met.',
-    })
+    // Each tool on its own, so one refused registration doesn't cost the other.
+    for (const tool of TOOLS) {
+      try {
+        await $.tool.register(tool)
+      } catch (error) {
+        $.ui.log(`frogger: ${tool.name} not registered: ${String(error)}`)
+      }
+    }
     return result
   })
 
-  on('command.run', { command: 'frogger' }, async ($, e) => {
-    const goal = e.args.trim()
-    const run = await getRun($)
-    if (goal === 'off') {
-      if (run === null) return { text: "Frogger isn't on." }
-      await endRun($)
-      return { text: 'Frogger is off. Nothing will pause or wake this session.' }
-    }
-    if (run !== null) return { text: 'Frogger is already on. /frogger off ends the run.' }
-    // A command can't submit while it holds the turn; a timer is a later event, and the prompt waits for idle.
-    $.clock.after(0, () => void $.prompt.submit({ text: startedPrompt(goal) }))
-    return { text: 'Frogger: setting up the run.' }
+  // `/frogger` is the plugin's skill, run as `frogger:frogger`. `/frogger off` is answered here, with no model
+  // call; anything else goes on to load the skill with the goal.
+  on('command.run', { command: 'frogger:frogger' }, async ($, e, next) => {
+    if (e.args.trim() !== 'off') return next(e)
+    if ((await getRun($)) === null) return { text: "Frogger isn't on." }
+    await endRun($)
+    return { text: 'Frogger is off. Nothing will pause or wake this session.' }
   })
 
   // While paused nothing runs: no tool that spends, and none that could wake the session early (ScheduleWakeup,
