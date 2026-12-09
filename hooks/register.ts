@@ -83,6 +83,12 @@ function armWake($: EngineInterface, until: number, now: number) {
   wakeTimer = $.clock.after(Math.min(until - now, CHECK_MS), () => void check())
 }
 
+// Ends the run, its wait included.
+async function endRun($: EngineInterface) {
+  cancelWake()
+  await $.state.set(RUN, null)
+}
+
 async function wake($: EngineInterface, until: number) {
   const run = await getRun($)
   if (run === null || run.pause === null || run.pause.until !== until) return
@@ -138,7 +144,13 @@ export const register: Register = on => {
 
   on('command.run', { command: 'frogger' }, async ($, e) => {
     const goal = e.args.trim()
-    if ((await getRun($)) !== null) return { text: 'Frogger is already on.' }
+    const run = await getRun($)
+    if (goal === 'off') {
+      if (run === null) return { text: "Frogger isn't on." }
+      await endRun($)
+      return { text: 'Frogger is off. Nothing will pause or wake this session.' }
+    }
+    if (run !== null) return { text: 'Frogger is already on. /frogger off ends the run.' }
     // A command can't submit while it holds the turn; a timer is a later event, and the prompt waits for idle.
     $.clock.after(0, () => void $.prompt.submit({ text: startedPrompt(goal) }))
     return { text: 'Frogger: setting up the run.' }
@@ -161,7 +173,11 @@ export const register: Register = on => {
     return { result: `Frogger is on. Goal: ${goal}` }
   })
 
-  on('tool.call', { tool: TOOL_DONE }, async () => ({ result: 'Frogger is not on.' }))
+  on('tool.call', { tool: TOOL_DONE }, async $ => {
+    if ((await getRun($)) === null) return { result: "Frogger isn't on." }
+    await endRun($)
+    return { result: 'Frogger is off: the run is over.' }
+  })
 
   on('turn.step', async function* ($, e, next) {
     const pause = await verdict($)

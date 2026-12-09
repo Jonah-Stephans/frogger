@@ -249,3 +249,49 @@ test('while paused the agent can run no tool, so it cannot set a wake time of it
   expect(scheduled.deny).toMatch(/Frogger has paused this session/)
   expect(slept.deny).toMatch(/Frogger has paused this session/)
 })
+
+test('frogger_done ends the run: requests past the stop go to the model again', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+
+  const done = await $.tool.call({ tool: 'mcp__frogger__frogger_done' })
+  w.readings = [{ kind: 'five_hour', percentUsed: 99, resetsAt: iso(NOW + HOUR) }]
+  const response = await request($, 't1')
+
+  expect(done).toMatchObject({ result: expect.stringContaining('Frogger is off') })
+  expect(response.answer).toBe('working')
+  expect(w.aborted).toEqual([])
+})
+
+test('/frogger off ends a paused run: no wake comes, and requests go to the model', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+  const reset = NOW + HOUR
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(reset) }]
+  await request($, 't1')
+  const before = w.submitted.length
+
+  const off = await $.command.run({ command: 'frogger', args: 'off', ...TYPED })
+  const response = await request($, 't2')
+  await clock.set(reset + HOUR)
+
+  expect(off.text).toMatch(/Frogger is off/)
+  expect(response.answer).toBe('working')
+  expect(w.submitted).toHaveLength(before)
+})
+
+test('/frogger off with no run on says so and does nothing', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+
+  const off = await $.command.run({ command: 'frogger', args: 'off', ...TYPED })
+  await clock.settle()
+
+  expect(off.text).toMatch(/Frogger isn't on/)
+  expect(w.submitted).toEqual([])
+})
