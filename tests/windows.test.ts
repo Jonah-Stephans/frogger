@@ -1,0 +1,96 @@
+import type { Engine, MockClock } from 'claude-code/testing'
+import type { On, SessionRateLimit } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
+
+// Frogger 5 (dotfiles#98): a run's usage windows, its cap, and sessions sharing one account.
+
+const NOW = 1_800_000_000_000
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+
+const SKILL = 'frogger:frogger'
+const START = 'mcp__frogger__frogger_start'
+const TYPED = { origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
+
+const iso = (ms: number) => new Date(ms).toISOString()
+
+// Stands for the engine and the model beneath the mod: `readings` is the account's usage as this session's last
+// API response reported it, `shared` what Frogger keeps across sessions (`$.store`); the rest records what the
+// mod did.
+function world(on: On, shared: Record<string, unknown> = {}) {
+  const w = {
+    readings: [] as SessionRateLimit[],
+    shared,
+    requests: [] as string[],
+    aborted: [] as string[],
+    submitted: [] as string[],
+  }
+  mock.env(on, {})
+  on('store.get', (_, e) => ({ value: w.shared[e.key] }))
+  on('store.set', (_, e) => {
+    w.shared[e.key] = e.value
+    return { value: undefined }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__frogger__${e.name}` } }))
+  on('command.run', () => ({ text: '' }))
+  on('ui.log', () => ({ value: undefined }))
+  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: w.readings } }))
+  on('turn.abort', (_, e) => {
+    w.aborted.push(e.turnId)
+    return { value: undefined }
+  })
+  on('prompt.submit', (_, e) => {
+    w.submitted.push(e.text)
+    return { text: e.text }
+  })
+  on('turn.step', async function* (_, e) {
+    w.requests.push(e.turnId)
+    yield { kind: 'text', index: 0, text: 'working' }
+    return { turnId: e.turnId, index: e.index, answer: 'working', toolUses: [], stopReason: 'end_turn', usage: null }
+  })
+  on('tool.call', () => ({ result: 'ran' }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  return w
+}
+
+async function request($: Engine, turnId: string, agentId?: string) {
+  const stream = $.turn.step({ turnId, index: 0, model: 'claude-opus-5-5', messageCount: 1, ...(agentId ? { agentId } : {}) })
+  for (;;) {
+    const item = await stream.next()
+    if (item.done) return item.value
+  }
+}
+
+// Jonah types `/frogger <goal>`; the agent, following the skill, starts the run with what it agreed with him.
+async function turnOn($: Engine, clock: MockClock, input: Record<string, unknown> = {}) {
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: SKILL, args: 'ship issue 412', ...TYPED })
+  await clock.settle()
+  return $.tool.call({ tool: START, goal: 'ship issue 412: done when its PR is open', ...input })
+}
+
+// The account reaches a hard stop at `at`, on `kind`, and its window resets at `reset`; returns the refusal.
+async function stopAt($: Engine, w: ReturnType<typeof world>, clock: MockClock, at: number, kind: 'five_hour' | 'seven_day', reset: number, turnId: string) {
+  await clock.set(at)
+  w.readings = [{ kind, percentUsed: 99, resetsAt: iso(reset) }]
+  return request($, turnId)
+}
+
+test('each pause and wake moves the run to its next usage window, the weekly wait counting as one', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+
+  const firstReset = NOW + 2 * HOUR
+  await stopAt($, w, clock, NOW + HOUR, 'five_hour', firstReset, 't1')
+  await clock.set(firstReset + 5 * MINUTE)
+  expect(w.submitted.at(-1)).toMatch(/usage window 2 of 3/)
+
+  const weeklyReset = firstReset + 3 * DAY
+  await stopAt($, w, clock, firstReset + HOUR, 'seven_day', weeklyReset, 't2')
+  await clock.set(weeklyReset + 5 * MINUTE)
+  expect(w.submitted.at(-1)).toMatch(/your weekly usage window is open again/)
+  expect(w.submitted.at(-1)).toMatch(/usage window 3 of 3/)
+})

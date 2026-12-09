@@ -1,5 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
+import { resumed, windowText } from './windows'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -71,7 +72,7 @@ async function verdict($: EngineInterface): Promise<Pause | null> {
   }
   const over = await overStops($, now)
   if (over.length === 0) {
-    if (run.pause !== null) await $.state.set(RUN, { ...run, pause: null })
+    if (run.pause !== null) await $.state.set(RUN, resumed(run))
     return null
   }
   const wakeAt = (w: (typeof over)[number]) => (w.resetsAt !== undefined ? w.resetsAt + AFTER_RESET_MS : now + UNKNOWN_RESET_MS)
@@ -116,8 +117,9 @@ async function endRun($: EngineInterface) {
 async function wake($: EngineInterface, until: number) {
   const run = await getRun($)
   if (run === null || run.pause === null || run.pause.until !== until) return
-  await $.state.set(RUN, { ...run, pause: null })
-  await $.prompt.submit({ text: wakeText(run.pause, run.goal) })
+  const next = resumed(run)
+  await $.state.set(RUN, next)
+  await $.prompt.submit({ text: wakeText(run.pause, next) })
 }
 
 // "your 5-hour usage window is", "your 5-hour and weekly usage windows are": always "usage window", since a bare
@@ -135,8 +137,9 @@ function pausedText(pause: Pause) {
   )
 }
 
-const wakeText = (pause: Pause, goal: string) =>
-  `Frogger woke this session: ${windowsText(pause.windows)} open again. Carry on toward the goal: ${goal}`
+const wakeText = (pause: Pause, run: Run) =>
+  `Frogger woke this session: ${windowsText(pause.windows)} open again, and the run is in ${windowText(run)}. ` +
+  `Carry on toward the goal: ${run.goal}`
 
 const TOOLS = [
   {
