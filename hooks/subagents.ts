@@ -1,10 +1,33 @@
 import type { EngineInterface, SessionRateLimit, ToolCallInput } from 'claude-code'
-import type { WindowKind } from '../types'
+import type { Subagents, WindowKind } from '../types'
 
 // The soft stop (dotfiles#97): near a limit Frogger stops new work at a clean point between sub-agents. New
 // sub-agents are refused, the ones running keep going, and a main agent with none running is told once.
 
-const RUN = { plugin: 'frogger', key: 'run' } as const
+const SUBAGENTS = { plugin: 'frogger', key: 'subagents' } as const
+
+const EMPTY: Subagents = { isSoftStopTold: false, cutOff: [] }
+
+// A sub-agent in one of these is still working; the rest have ended (or, for a teammate, wait for a message).
+const WORKING = new Set(['pending', 'running', 'waiting'])
+
+async function getSubagents($: EngineInterface): Promise<Subagents> {
+  const { value } = await $.state.get(SUBAGENTS)
+  return value ?? EMPTY
+}
+
+async function setSubagents($: EngineInterface, change: Partial<Subagents>) {
+  await $.state.set(SUBAGENTS, { ...(await getSubagents($)), ...change })
+}
+
+// Forgets the soft stop and the cut-off sub-agents: at the start and end of a run.
+export async function resetSubagents($: EngineInterface) {
+  await $.state.set(SUBAGENTS, null)
+}
+
+async function working($: EngineInterface) {
+  return (await $.agent.list()).filter(a => WORKING.has(a.status))
+}
 
 const SOFT_STOP: Record<WindowKind, number> = { five_hour: 90, seven_day: 95 }
 
@@ -33,9 +56,23 @@ function softStopText(kinds: WindowKind[]) {
 }
 
 // What the soft stop says to a tool call, or undefined to let it run. Asked by the tool-call guard while a run is
-// on and not paused.
+// on and not paused. An Agent launch is refused every time; the main agent's other calls get the message once per
+// usage window, and only when no sub-agent is running (an orchestrator hears it when it next launches one).
+// Sub-agents' calls and Frogger's own tools always run.
 export async function softStop($: EngineInterface, e: ToolCallInput): Promise<string | undefined> {
-  if (e.tool !== 'Agent') return undefined
   const over = await overSoftStops($)
-  return over.length === 0 ? undefined : softStopText(over)
+  const { isSoftStopTold } = await getSubagents($)
+  if (over.length === 0) {
+    if (isSoftStopTold) await setSubagents($, { isSoftStopTold: false })
+    return undefined
+  }
+  const isMain = e.agentId === undefined
+  if (e.tool === 'Agent') {
+    if (isMain) await setSubagents($, { isSoftStopTold: true })
+    return softStopText(over)
+  }
+  if (!isMain || isSoftStopTold || e.tool.startsWith('mcp__frogger__')) return undefined
+  if ((await working($)).length > 0) return undefined
+  await setSubagents($, { isSoftStopTold: true })
+  return softStopText(over)
 }

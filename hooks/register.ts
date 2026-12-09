@@ -1,6 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
-import { softStop } from './subagents'
+import { resetSubagents, softStop } from './subagents'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -112,6 +112,7 @@ function armWake($: EngineInterface, until: number, now: number) {
 async function endRun($: EngineInterface) {
   cancelWake()
   await $.state.set(RUN, null)
+  await resetSubagents($)
 }
 
 async function wake($: EngineInterface, until: number) {
@@ -194,6 +195,7 @@ export const register: Register = on => {
     const run = await getRun($)
     if (run !== null) return { result: `Frogger is already on, for: ${run.goal}` }
     await $.state.set(RUN, { goal, pause: null })
+    await resetSubagents($)
     return { result: `Frogger is on. Goal: ${goal}` }
   })
 

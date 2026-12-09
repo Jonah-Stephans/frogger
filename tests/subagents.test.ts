@@ -141,3 +141,68 @@ test('at the soft stop the sub-agents already running keep working', async ($, o
   expect(w.requests).toEqual(['a1'])
   expect(w.stopped).toEqual([])
 })
+
+test('a single agent with no sub-agents gets the soft-stop message once, on its next tool call', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($, clock)
+  w.agents = [agent('a0', 'earlier search', 'completed')]
+  w.readings = [{ kind: 'five_hour', percentUsed: 91, resetsAt: iso(NOW + HOUR) }]
+
+  const first = await $.tool.call({ tool: 'Bash', command: 'npm test' })
+  const second = await $.tool.call({ tool: 'Bash', command: 'npm test' })
+  const third = await $.tool.call({ tool: 'Read', file_path: 'a.ts' })
+
+  expect(first.deny).toMatch(/your 5-hour usage window is nearly used up/)
+  expect(first.deny).toMatch(/end your turn/)
+  expect(second.deny).toBeUndefined()
+  expect(third.deny).toBeUndefined()
+  expect(w.ran).toEqual(['Bash', 'Read'])
+})
+
+test('an orchestrator with sub-agents running is told when it launches one, not on its other calls', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($, clock)
+  w.agents = [agent('a1', 'review the diff')]
+  w.readings = [{ kind: 'five_hour', percentUsed: 91, resetsAt: iso(NOW + HOUR) }]
+
+  const read = await $.tool.call({ tool: 'Read', file_path: 'plan.md' })
+  const refused = await launch($)
+  w.agents = [agent('a1', 'review the diff', 'completed')]
+  const after = await $.tool.call({ tool: 'Bash', command: 'git status' })
+
+  expect(read.deny).toBeUndefined()
+  expect(refused.deny).toMatch(/nearly used up/)
+  expect(after.deny).toBeUndefined()
+  expect(w.ran).toEqual(['Read', 'Bash'])
+})
+
+test('frogger_done still ends the run at the soft stop', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($, clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 91, resetsAt: iso(NOW + HOUR) }]
+
+  const done = await $.tool.call({ tool: 'mcp__frogger__frogger_done' })
+
+  expect(done).toMatchObject({ result: expect.stringContaining('Frogger is off') })
+})
+
+test('the soft-stop message comes again in a later usage window', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($, clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 91, resetsAt: iso(NOW + HOUR) }]
+  const first = await $.tool.call({ tool: 'Bash', command: 'npm test' })
+
+  await clock.set(NOW + 2 * HOUR)
+  w.readings = [{ kind: 'five_hour', percentUsed: 10, resetsAt: iso(NOW + 6 * HOUR) }]
+  const fresh = await $.tool.call({ tool: 'Bash', command: 'npm test' })
+  w.readings = [{ kind: 'five_hour', percentUsed: 90, resetsAt: iso(NOW + 6 * HOUR) }]
+  const again = await $.tool.call({ tool: 'Bash', command: 'npm test' })
+
+  expect(first.deny).toMatch(/nearly used up/)
+  expect(fresh.deny).toBeUndefined()
+  expect(again.deny).toMatch(/nearly used up/)
+})
