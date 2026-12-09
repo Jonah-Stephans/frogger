@@ -130,3 +130,62 @@ test('an error reading usage counts as over the hard stop, and Frogger looks aga
   const response = await request($, 't2')
   expect(response.answer).toBe('working')
 })
+
+test('a window dropped from the readings after its reset counts as reset', async ($, on) => {
+  const w = world(on)
+  w.readings = SUBSCRIPTION
+  await start($)
+  await turnOn($)
+  const reset = NOW + HOUR
+  w.readings = [
+    { kind: 'five_hour', percentUsed: 97, resetsAt: iso(reset) },
+    { kind: 'seven_day', percentUsed: 50, resetsAt: iso(NOW + 72 * HOUR) },
+  ]
+  await request($, 't1')
+
+  await w.clock.set(reset + 5 * MINUTE)
+  w.readings = [{ kind: 'seven_day', percentUsed: 50, resetsAt: iso(NOW + 72 * HOUR) }]
+  const response = await request($, 't2')
+
+  expect(response.answer).toBe('working')
+  expect(w.requests).toEqual(['t2'])
+})
+
+test('an account with no 5-hour or weekly usage window (an API key) cannot start Frogger, and is told why', async ($, on) => {
+  const w = world(on)
+  w.readings = []
+  await start($)
+
+  const started = await turnOn($)
+  w.readings = [{ kind: 'five_hour', percentUsed: 99, resetsAt: iso(NOW + HOUR) }]
+  const response = await request($, 't1')
+
+  expect(started.deny).toMatch(/no 5-hour or weekly usage window/)
+  expect(started.deny).toMatch(/API key/)
+  expect(response.answer).toBe('working')
+  expect(w.aborted).toEqual([])
+})
+
+test("a gateway account that reports only a spend limit cannot start Frogger either", async ($, on) => {
+  const w = world(on)
+  w.readings = [{ kind: 'spend_limit', percentUsed: 30 }]
+  await start($)
+
+  const started = await turnOn($)
+
+  expect(started.deny).toMatch(/no 5-hour or weekly usage window/)
+})
+
+test("Frogger doesn't start while it can't read the usage, and says so", async ($, on) => {
+  const w = world(on)
+  w.usageBroken = true
+  await start($)
+
+  const started = await turnOn($)
+  w.usageBroken = false
+  w.readings = [{ kind: 'five_hour', percentUsed: 99, resetsAt: iso(NOW + HOUR) }]
+  const response = await request($, 't1')
+
+  expect(started.deny).toMatch(/couldn't read your usage/)
+  expect(response.answer).toBe('working')
+})

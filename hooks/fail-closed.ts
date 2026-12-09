@@ -1,5 +1,5 @@
 import type { EngineInterface, SessionRateLimit } from 'claude-code'
-import type { Pause } from '../types'
+import type { Pause, WindowKind } from '../types'
 
 // Frogger fails closed (dotfiles#99): a gap in the usage readings, or a guard that throws, refuses the work rather
 // than letting it spend. While Frogger is off none of this runs, so a failure there never blocks a session.
@@ -26,3 +26,24 @@ export const UNREADABLE_PAUSED_TEXT =
 
 export const unreadableWakeText = (goal: string) =>
   `Frogger woke this session to read your usage again. Carry on toward the goal: ${goal}`
+
+const GUARDED: readonly string[] = ['five_hour', 'seven_day'] satisfies WindowKind[]
+
+// Why Frogger can't start on this account, or null when it can. An account that reports no 5-hour or weekly window
+// (an API key, a gateway's spend limit) has nothing for Frogger to guard; by the time the agent starts a run the
+// session has had a response, so a subscription has reported its windows.
+export async function startRefusal($: EngineInterface): Promise<string | null> {
+  const rateLimits = await readUsage($)
+  if (rateLimits === null) {
+    return (
+      "Frogger didn't start: it couldn't read your usage, so it couldn't guard your limits. Tell the user, and " +
+      'call frogger_start again in a few minutes.'
+    )
+  }
+  if (rateLimits.some(w => GUARDED.includes(w.kind))) return null
+  return (
+    "Frogger can't start on this account: it reports no 5-hour or weekly usage window, so there is no limit for " +
+    'Frogger to guard. An API key or a gateway account has none; Frogger works on a Claude subscription. Tell the ' +
+    'user Frogger is off and why, and ask whether to do the work without it.'
+  )
+}

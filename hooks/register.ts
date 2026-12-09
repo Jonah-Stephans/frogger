@@ -1,6 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
-import { readUsage, UNREADABLE_PAUSED_TEXT, unreadablePause, unreadableWakeText } from './fail-closed'
+import { readUsage, startRefusal, UNREADABLE_PAUSED_TEXT, unreadablePause, unreadableWakeText } from './fail-closed'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -193,6 +193,8 @@ export const register: Register = on => {
     if (goal === '') return { deny: 'frogger_start needs the goal, with what counts as done.' }
     const run = await getRun($)
     if (run !== null) return { result: `Frogger is already on, for: ${run.goal}` }
+    const refusal = await startRefusal($)
+    if (refusal !== null) return { deny: refusal }
     await $.state.set(RUN, { goal, pause: null })
     return { result: `Frogger is on. Goal: ${goal}` }
   })
