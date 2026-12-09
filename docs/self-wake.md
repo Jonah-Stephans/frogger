@@ -3,7 +3,7 @@
 Ticket 3's design depends on this. The trigger is `/frogger-wake-test [seconds] [send]` in `hooks/register.ts`: the
 command arms `$.clock.after`, the session goes idle, and when the timer fires the mod calls `$.prompt.submit` (or,
 with `send`, `$.session.send` to its own session id). It counts as working when the idle session starts a new turn
-with no one typing.
+with no one typing. Ticket 3 replaced the trigger with the real wake; `git show 4eec3ea:hooks/register.ts` has it.
 
 ## Terminal CLI (Herdr; covers Ghostty and any other terminal)
 

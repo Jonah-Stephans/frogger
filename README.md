@@ -4,8 +4,7 @@ A Claude Code plugin that runs a session to its goal on a subscription without p
 session just short of the 5-hour or weekly limit, waits for the window to reopen, and wakes the session to carry on.
 It keeps the machine awake for the whole run and pauses on a low battery.
 
-Not ready yet: the spec is Jonah-Stephans/dotfiles#94, built ticket by ticket. So far it holds only a debug trigger,
-`/frogger-wake-test [seconds] [send]`, that checks the mod can wake its own idle session.
+Not ready yet: the spec is Jonah-Stephans/dotfiles#94, built ticket by ticket.
 
 ## Developing
 
