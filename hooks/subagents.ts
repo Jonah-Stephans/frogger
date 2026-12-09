@@ -35,13 +35,21 @@ const WINDOW_NAME: Record<WindowKind, string> = { five_hour: '5-hour', seven_day
 
 const isGuarded = (w: SessionRateLimit): w is SessionRateLimit & { kind: WindowKind } => w.kind in SOFT_STOP
 
+// For a hand run: `FROGGER_TEST_SOFT_THRESHOLDS=<5-hour>,<weekly>` in the session's environment replaces the soft stops.
+async function softStops($: EngineInterface): Promise<Record<WindowKind, number>> {
+  const [fiveHour = NaN, weekly = NaN] = ((await $.env.get('FROGGER_TEST_SOFT_THRESHOLDS')) ?? '').split(',').map(Number)
+  if (!Number.isFinite(fiveHour) || !Number.isFinite(weekly)) return SOFT_STOP
+  return { five_hour: fiveHour, seven_day: weekly }
+}
+
 // The windows at or past their soft stop now. A reading whose reset has passed counts as reset, as at the hard stop.
 async function overSoftStops($: EngineInterface): Promise<WindowKind[]> {
   const now = await $.clock.now()
   const { rateLimits } = await $.session.usage()
+  const stops = await softStops($)
   return rateLimits
     .filter(isGuarded)
-    .filter(w => w.percentUsed >= SOFT_STOP[w.kind] && !(w.resetsAt && Date.parse(w.resetsAt) <= now))
+    .filter(w => w.percentUsed >= stops[w.kind] && !(w.resetsAt && Date.parse(w.resetsAt) <= now))
     .map(w => w.kind)
 }
 

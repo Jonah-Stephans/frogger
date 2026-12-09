@@ -13,7 +13,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
 // Stands for the engine and the model beneath the mod (as in run.test.ts), with the session's sub-agents:
 // `agents` is what the agent list shows, `stopped` the ids TaskStop was called with, `ran` the tool calls that
 // reached the tools, and `requests` the agents whose model requests reached the model ('main' for the main agent).
-function world(on: On) {
+function world(on: On, env: Record<string, string> = {}) {
   const w = {
     readings: [] as SessionRateLimit[],
     isUsageUnreadable: false,
@@ -24,7 +24,7 @@ function world(on: On) {
     aborted: [] as string[],
     submitted: [] as string[],
   }
-  mock.env(on, {})
+  mock.env(on, env)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__frogger__${e.name}` } }))
   on('command.run', () => ({ text: '' }))
@@ -305,4 +305,18 @@ test("when usage can't be read, new sub-agents are refused and other calls run",
   expect(refused.deny).toMatch(/Start no new work/)
   expect(read.deny).toBeUndefined()
   expect(w.ran).toEqual(['Read'])
+})
+
+test('FROGGER_TEST_SOFT_THRESHOLDS moves the soft stops, for a hand run', async ($, on) => {
+  const w = world(on, { FROGGER_TEST_SOFT_THRESHOLDS: '0,1000' })
+  const clock = mock.clock(on, { now: NOW })
+  await start($, clock)
+  w.readings = [
+    { kind: 'five_hour', percentUsed: 0, resetsAt: iso(NOW + HOUR) },
+    { kind: 'seven_day', percentUsed: 120, resetsAt: iso(NOW + 48 * HOUR) },
+  ]
+
+  const refused = await launch($)
+
+  expect(refused.deny).toMatch(/your 5-hour usage window is nearly used up/)
 })
