@@ -169,3 +169,46 @@ test('when Claude Code stops the keep-awake task mid-pause, it starts again and 
   expect(w.started.map(s => s.taskId)).toEqual(['b1', 'b2'])
   expect(w.requests).toEqual([])
 })
+
+test("another background task's notification reaches the model as before", async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+
+  const other = await $.prompt.submit(notification('bOther', 'completed'))
+
+  expect(other.drop).toBeUndefined()
+  expect(w.passed.at(-1)).toContain('<task-id>bOther</task-id>')
+  expect(w.started).toHaveLength(1)
+})
+
+test('when Bash is refused, Frogger still turns on, warns at the start, and still guards the limits', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  w.refuseBash = 'Permission to use Bash has been denied by policy.'
+  await start($)
+
+  const started = await turnOn($, clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 97, resetsAt: iso(NOW + HOUR) }]
+  const refused = await request($, 't1')
+
+  expect(started.result).toMatch(/Frogger is on/)
+  expect(started.result).toMatch(/can't keep this machine awake/)
+  expect(w.logs.join('\n')).toMatch(/can't keep this machine awake/)
+  expect(refused.answer).toMatch(/Frogger paused this session/)
+  expect(w.requests).toEqual([])
+})
+
+test('a keep-awake task that ends right after it starts is not started again, and Frogger warns', async ($, on) => {
+  const w = world(on, 'linux')
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+
+  await clock.set(NOW + MINUTE)
+  await $.prompt.submit(notification('b1', 'failed'))
+
+  expect(w.started).toHaveLength(1)
+  expect(w.logs.join('\n')).toMatch(/can't keep this machine awake/)
+})

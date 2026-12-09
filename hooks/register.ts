@@ -195,8 +195,9 @@ export const register: Register = on => {
     const run = await getRun($)
     if (run !== null) return { result: `Frogger is already on, for: ${run.goal}` }
     await $.state.set(RUN, { goal, pause: null })
-    await startKeepAwake($)
-    return { result: `Frogger is on. Goal: ${goal}` }
+    const warning = await startKeepAwake($)
+    const isOn = `Frogger is on. Goal: ${goal}`
+    return { result: warning === undefined ? isOn : `${isOn}\n\nTell the user: ${warning}` }
   })
 
   on('tool.call', { tool: TOOL_DONE }, async $ => {

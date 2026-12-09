@@ -38,9 +38,26 @@ async function os($: EngineInterface): Promise<Os> {
 
 const isKeepAwake = (command: unknown) => Object.values(COMMAND).includes(command as string)
 
-// Starts the keep-awake task through the Bash tool, in the background. Resolves to why it couldn't, or
-// undefined once it runs; it never throws, as a run goes on without it.
+// A task that ends sooner than this after its start couldn't run (a missing command, a sandbox): starting it
+// again would only fail again. Claude Code reaps a task only after 30 idle minutes.
+const MIN_LIFE_MS = 5 * 60_000
+
+const warning = (reason: string) =>
+  `Frogger can't keep this machine awake (${reason.trim()}). It still guards your usage limits, but if the ` +
+  `machine sleeps, the wake when a usage window reopens comes late.`
+
+// Starts the keep-awake task for a run. Resolves to the warning the user gets when it can't run (also logged in
+// the transcript), or undefined once it runs. Never throws: a run goes on without it.
 export async function startKeepAwake($: EngineInterface): Promise<string | undefined> {
+  const reason = await startTask($)
+  if (reason === undefined) return undefined
+  $.ui.log(warning(reason))
+  return warning(reason)
+}
+
+// Starts the keep-awake task through the Bash tool, in the background. Resolves to why it couldn't, or
+// undefined once it runs.
+async function startTask($: EngineInterface): Promise<string | undefined> {
   try {
     const command = COMMAND[await os($)]
     const call = await $.tool.call({ tool: 'Bash', command, description: DESCRIPTION, run_in_background: true })
@@ -73,6 +90,11 @@ export function registerKeepAwake(on: On) {
     if (e.origin.kind !== 'task-notification') return next(e)
     const { value = null } = await $.state.get(KEEP_AWAKE)
     if (value === null || !e.text.includes(`<task-id>${value.taskId}</task-id>`)) return next(e)
+    if ((await $.clock.now()) - value.startedAt < MIN_LIFE_MS) {
+      await $.state.set(KEEP_AWAKE, null)
+      $.ui.log(warning('its keep-awake command ended as soon as it started'))
+      return { drop: "Frogger's keep-awake task ended." }
+    }
     await startKeepAwake($)
     return { drop: 'Frogger started its keep-awake task again.' }
   })
