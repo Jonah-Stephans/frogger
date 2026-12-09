@@ -140,3 +140,32 @@ test('/frogger off stops the keep-awake task, mid-pause too', async ($, on) => {
 
   expect(w.stopped).toEqual(['b1'])
 })
+
+// What Claude Code submits when a background task ends on its own (seen in a session, 2026-12-09).
+const notification = (taskId: string, status = 'killed') => ({
+  text:
+    `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>toolu_01</tool-use-id>\n` +
+    `<output-file>/tmp/tasks/${taskId}.output</output-file>\n<status>${status}</status>\n` +
+    `<summary>Background command "Keep this machine awake while Frogger runs" was stopped</summary>\n` +
+    `</task-notification>`,
+  wait: false,
+  origin: { kind: 'task-notification' },
+})
+
+test('when Claude Code stops the keep-awake task mid-pause, it starts again and the session stays asleep', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 97, resetsAt: iso(NOW + 3 * HOUR) }]
+  await request($, 't1')
+  const before = w.passed.length
+
+  await clock.set(NOW + 40 * MINUTE)
+  const ended = await $.prompt.submit(notification('b1'))
+
+  expect(ended.drop).toBeDefined()
+  expect(w.passed).toHaveLength(before)
+  expect(w.started.map(s => s.taskId)).toEqual(['b1', 'b2'])
+  expect(w.requests).toEqual([])
+})

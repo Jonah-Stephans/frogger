@@ -66,6 +66,17 @@ export async function stopKeepAwake($: EngineInterface) {
 }
 
 export function registerKeepAwake(on: On) {
+  // Claude Code may stop the task (it reaps background tasks under critical memory pressure after 30 idle
+  // minutes), and its end comes as a notification that would wake the session. Frogger starts the task again
+  // and keeps the notification from the model: it's Frogger's business, and mid-pause it would start a turn.
+  on('prompt.submit', async ($, e, next) => {
+    if (e.origin.kind !== 'task-notification') return next(e)
+    const { value = null } = await $.state.get(KEEP_AWAKE)
+    if (value === null || !e.text.includes(`<task-id>${value.taskId}</task-id>`)) return next(e)
+    await startKeepAwake($)
+    return { drop: 'Frogger started its keep-awake task again.' }
+  })
+
   // The session's rules have no entry for Frogger's own command, and a plugin's call can't ask anyone: Frogger
   // answers for its own keep-awake call where the session would ask. A deny (a policy, a rule) stands.
   on('tool.check', { tool: 'Bash' }, async ($, e, next) => {

@@ -181,7 +181,9 @@ export const register: Register = on => {
 
   // While paused nothing runs: no tool that spends, and none that could wake the session early (ScheduleWakeup,
   // CronCreate, a sleeping Bash command).
+  // Frogger's own calls (its keep-awake task) go through.
   on('tool.call', async ($, e, next) => {
+    if (next.origin.plugin === $.plugin.name) return next(e)
     const run = await getRun($)
     if (run === null || run.pause === null || (await $.clock.now()) >= run.pause.until) return next(e)
     return { deny: 'Frogger has paused this session until the usage window reopens, and wakes it by itself then.' }
