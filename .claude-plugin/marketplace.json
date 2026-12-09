@@ -1,5 +1,16 @@
 {
   "name": "frogger",
-  "owner": { "name": "Jonah Stephans" },
-  "plugins": [{ "name": "frogger", "source": "./" }]
+  "owner": {
+    "name": "Jonah Stephans"
+  },
+  "plugins": [
+    {
+      "name": "frogger",
+      "source": "./"
+    },
+    {
+      "name": "frogger-band-prototype",
+      "source": "./prototypes/band"
+    }
+  ]
 }
