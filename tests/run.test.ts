@@ -110,3 +110,23 @@ test('at the 5-hour hard stop the model request is refused and the turn is cance
   expect(refused.answer).toMatch(/Frogger paused this session/)
   expect(w.aborted).toEqual(['t1'])
 })
+
+test('after a 5-hour stop the session wakes by itself at the reset plus 5 minutes', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock, 'ship issue 412')
+  const reset = NOW + 2 * HOUR
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(reset) }]
+  await request($, 't1')
+  const before = w.submitted.length
+
+  await clock.set(reset + 5 * MINUTE - 1)
+  expect(w.submitted).toHaveLength(before)
+
+  await clock.set(reset + 5 * MINUTE)
+  expect(w.submitted).toHaveLength(before + 1)
+  const wake = w.submitted[before]
+  expect(wake).toMatch(/the 5-hour window is open again/)
+  expect(wake).toContain('ship issue 412')
+})

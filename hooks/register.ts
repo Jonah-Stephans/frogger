@@ -1,4 +1,4 @@
-import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
+import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
@@ -9,6 +9,15 @@ import type { Pause, Run, WindowKind } from '../types'
 const RUN = { plugin: 'frogger', key: 'run' } as const
 
 const HARD_STOP: Record<WindowKind, number> = { five_hour: 95, seven_day: 98 }
+
+// How long after a window's reset the session wakes, so the first request lands in the new window.
+const AFTER_RESET_MS = 5 * 60_000
+
+// A window over its stop that reports no reset time is looked at again after this long.
+const UNKNOWN_RESET_MS = 60 * 60_000
+
+// The wake timer checks the clock at least this often, so time the machine spends asleep doesn't stretch the wait.
+const CHECK_MS = 60_000
 
 const WINDOW_NAME: Record<WindowKind, string> = { five_hour: '5-hour', seven_day: 'weekly' }
 
@@ -43,9 +52,42 @@ async function verdict($: EngineInterface): Promise<Pause | null> {
     if (run.pause !== null) await $.state.set(RUN, { ...run, pause: null })
     return null
   }
-  const pause: Pause = { until: now, windows: over.map(w => w.kind) }
+  const wakeAt = (w: (typeof over)[number]) => (w.resetsAt !== undefined ? w.resetsAt + AFTER_RESET_MS : now + UNKNOWN_RESET_MS)
+  const until = Math.max(...over.map(wakeAt))
+  const pause: Pause = { until, windows: over.map(w => w.kind) }
   await $.state.set(RUN, { ...run, pause })
+  armWake($, until, now)
   return pause
+}
+
+// The wake timer. A module reload drops it; the pause in session state outlives the reload.
+let wakeTimer: Timer | undefined
+
+function cancelWake() {
+  wakeTimer?.cancel()
+  wakeTimer = undefined
+}
+
+// Wakes the session at `until`, judged by the wall clock: each check waits at most CHECK_MS.
+function armWake($: EngineInterface, until: number, now: number) {
+  cancelWake()
+  const check = async () => {
+    const at = await $.clock.now()
+    if (at < until) {
+      wakeTimer = $.clock.after(Math.min(until - at, CHECK_MS), () => void check())
+      return
+    }
+    wakeTimer = undefined
+    await wake($, until)
+  }
+  wakeTimer = $.clock.after(Math.min(until - now, CHECK_MS), () => void check())
+}
+
+async function wake($: EngineInterface, until: number) {
+  const run = await getRun($)
+  if (run === null || run.pause === null || run.pause.until !== until) return
+  await $.state.set(RUN, { ...run, pause: null })
+  await $.prompt.submit({ text: wakeText(run.pause, run.goal) })
 }
 
 const windowsText = (kinds: WindowKind[]) => kinds.map(k => WINDOW_NAME[k]).join(' and ')
@@ -54,6 +96,12 @@ function pausedText(pause: Pause) {
   const windows = windowsText(pause.windows)
   const plural = pause.windows.length > 1 ? 'windows are' : 'window is'
   return `Frogger paused this session: the ${windows} ${plural} at its stop. Frogger wakes the session by itself when it reopens. Type /frogger off to carry on now.`
+}
+
+function wakeText(pause: Pause, goal: string) {
+  const windows = windowsText(pause.windows)
+  const plural = pause.windows.length > 1 ? 'windows are' : 'window is'
+  return `Frogger woke this session: the ${windows} ${plural} open again. Carry on toward the goal: ${goal}`
 }
 
 const startedPrompt = (goal: string) =>
