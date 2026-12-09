@@ -17,6 +17,13 @@ async function hardStops($: EngineInterface): Promise<Record<WindowKind, number>
   return { five_hour: fiveHour, seven_day: weekly }
 }
 
+// For a hand run: `FROGGER_TEST_FORCE_STOP=<seconds>` stops the first request of a run, once, as a 5-hour stop
+// whose reset is that many seconds off; after the wake the real readings decide.
+async function testStopSeconds($: EngineInterface): Promise<number | undefined> {
+  const seconds = Number((await $.env.get('FROGGER_TEST_FORCE_STOP')) ?? NaN)
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined
+}
+
 // How long after a window's reset the session wakes, so the first request lands in the new window.
 const AFTER_RESET_MS = 5 * 60_000
 
@@ -55,16 +62,25 @@ async function verdict($: EngineInterface): Promise<Pause | null> {
   if (run === null) return null
   const now = await $.clock.now()
   if (run.pause !== null && now < run.pause.until) return run.pause
+  if (run.isTestStopSpent !== true) {
+    const seconds = await testStopSeconds($)
+    if (seconds !== undefined) {
+      const until = now + seconds * 1000 + AFTER_RESET_MS
+      return startPause($, { ...run, isTestStopSpent: true }, { until, windows: ['five_hour'] }, now)
+    }
+  }
   const over = await overStops($, now)
   if (over.length === 0) {
     if (run.pause !== null) await $.state.set(RUN, { ...run, pause: null })
     return null
   }
   const wakeAt = (w: (typeof over)[number]) => (w.resetsAt !== undefined ? w.resetsAt + AFTER_RESET_MS : now + UNKNOWN_RESET_MS)
-  const until = Math.max(...over.map(wakeAt))
-  const pause: Pause = { until, windows: over.map(w => w.kind) }
+  return startPause($, run, { until: Math.max(...over.map(wakeAt)), windows: over.map(w => w.kind) }, now)
+}
+
+async function startPause($: EngineInterface, run: Run, pause: Pause, now: number) {
   await $.state.set(RUN, { ...run, pause })
-  armWake($, until, now)
+  armWake($, pause.until, now)
   return pause
 }
 

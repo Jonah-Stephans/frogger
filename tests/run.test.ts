@@ -317,3 +317,29 @@ test('FROGGER_TEST_THRESHOLDS moves the hard stops, for a hand run', async ($, o
   expect(w.requests).toEqual(['t1'])
   expect(refused.answer).toMatch(/your 5-hour usage window is at its stop/)
 })
+
+test('FROGGER_TEST_FORCE_STOP stops the first request of a run once, as if the 5-hour reset were that far off', async ($, on) => {
+  const w = world(on, { FROGGER_TEST_FORCE_STOP: '60' })
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 0, resetsAt: iso(NOW + 4 * HOUR) }]
+  const before = w.submitted.length
+
+  const firstAt = NOW + 10 * MINUTE
+  await clock.set(firstAt)
+  const refused = await request($, 't1')
+  expect(refused.answer).toMatch(/your 5-hour usage window is at its stop/)
+  expect(w.requests).toEqual([])
+  expect(w.aborted).toEqual(['t1'])
+
+  await clock.set(firstAt + 60_000 + 5 * MINUTE - 1)
+  expect(w.submitted).toHaveLength(before)
+  await clock.set(firstAt + 60_000 + 5 * MINUTE)
+  expect(w.submitted).toHaveLength(before + 1)
+  expect(w.submitted[before]).toMatch(/your 5-hour usage window is open again/)
+
+  await request($, 't2')
+  await request($, 't3')
+  expect(w.requests).toEqual(['t2', 't3'])
+})
