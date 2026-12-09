@@ -1,6 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
-import { registerKeepAwake, startKeepAwake } from './keep-awake'
+import { registerKeepAwake, startKeepAwake, stopKeepAwake } from './keep-awake'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -108,10 +108,11 @@ function armWake($: EngineInterface, until: number, now: number) {
   wakeTimer = $.clock.after(Math.min(until - now, CHECK_MS), () => void check())
 }
 
-// Ends the run, its wait included.
+// Ends the run, its wait and keep-awake included.
 async function endRun($: EngineInterface) {
   cancelWake()
   await $.state.set(RUN, null)
+  await stopKeepAwake($)
 }
 
 async function wake($: EngineInterface, until: number) {

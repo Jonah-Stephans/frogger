@@ -53,6 +53,18 @@ export async function startKeepAwake($: EngineInterface): Promise<string | undef
   }
 }
 
+// Stops the keep-awake task, if one runs. Never throws: a task already gone is as good as stopped.
+export async function stopKeepAwake($: EngineInterface) {
+  try {
+    const { value = null } = await $.state.get(KEEP_AWAKE)
+    if (value === null) return
+    await $.state.set(KEEP_AWAKE, null)
+    await $.tool.call({ tool: 'TaskStop', task_id: value.taskId })
+  } catch {
+    // Gone already, or nothing to stop it with: Claude Code ends its tasks when it exits.
+  }
+}
+
 export function registerKeepAwake(on: On) {
   // The session's rules have no entry for Frogger's own command, and a plugin's call can't ask anyone: Frogger
   // answers for its own keep-awake call where the session would ask. A deny (a policy, a rule) stands.

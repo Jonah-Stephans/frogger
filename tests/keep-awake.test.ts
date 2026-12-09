@@ -50,8 +50,9 @@ function world(on: On, os: Os = 'macos', env: Record<string, string> = {}) {
     yield { kind: 'text', index: 0, text: 'working' }
     return { turnId: e.turnId, index: e.index, answer: 'working', toolUses: [], stopReason: 'end_turn', usage: null }
   })
-  // No settings rule allows a keep-awake command: the session's own verdict is an ask.
-  on('tool.check', () => ({ decision: 'ask' as const }))
+  // No settings rule allows a keep-awake command: the session's own verdict on Bash is an ask. TaskStop needs no
+  // permission.
+  on('tool.check', (_, e) => ({ decision: e.tool === 'Bash' ? ('ask' as const) : ('allow' as const) }))
   on('tool.call', { tool: 'Bash' }, (_, e) => {
     if (w.refuseBash !== undefined) return { deny: w.refuseBash }
     const taskId = `b${w.started.length + 1}`
@@ -69,6 +70,15 @@ function world(on: On, os: Os = 'macos', env: Record<string, string> = {}) {
 
 async function start($: Engine) {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+}
+
+// One model request of a turn, as the engine sends it; resolves to the response the chain settled on.
+async function request($: Engine, turnId: string) {
+  const stream = $.turn.step({ turnId, index: 0, model: 'claude-opus-5-5', messageCount: 1 })
+  for (;;) {
+    const item = await stream.next()
+    if (item.done) return item.value
+  }
 }
 
 async function turnOn($: Engine, clock: MockClock, goal = 'ship issue 412: done when its PR is open') {
@@ -106,3 +116,27 @@ for (const os of ['macos', 'linux', 'windows'] as const) {
     expect(w.started[0]?.command).toMatch(COMMANDS[os])
   })
 }
+
+test('frogger_done stops the keep-awake task', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+
+  await $.tool.call({ tool: 'mcp__frogger__frogger_done' })
+
+  expect(w.stopped).toEqual(['b1'])
+})
+
+test('/frogger off stops the keep-awake task, mid-pause too', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 97, resetsAt: iso(NOW + HOUR) }]
+  await request($, 't1')
+
+  await $.command.run({ command: SKILL, args: 'off', ...TYPED })
+
+  expect(w.stopped).toEqual(['b1'])
+})
