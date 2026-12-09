@@ -76,3 +76,23 @@ export async function softStop($: EngineInterface, e: ToolCallInput): Promise<st
   await setSubagents($, { isSoftStopTold: true })
   return softStopText(over)
 }
+
+// At the hard stop, once a request is refused: notes the sub-agents the stop cuts off (every one still working,
+// and `refused`, the sub-agent whose request was refused) and stops the working ones with the TaskStop tool,
+// which takes an unnamed background sub-agent by its id. A stop that fails is logged and the rest go on: the
+// sub-agent's next request is refused anyway.
+export async function cutOff($: EngineInterface, refused?: string) {
+  const agents = await $.agent.list()
+  const stopping = agents.filter(a => WORKING.has(a.status))
+  const cut = agents.filter(a => WORKING.has(a.status) || a.id === refused)
+  const { cutOff: known } = await getSubagents($)
+  const added = cut.filter(a => !known.some(k => k.id === a.id))
+  if (added.length > 0) {
+    await setSubagents($, { cutOff: [...known, ...added.map(a => ({ id: a.id, description: a.description, type: a.type }))] })
+  }
+  for (const a of stopping) {
+    await $.tool.call({ tool: 'TaskStop', task_id: a.id }).catch(error => {
+      $.ui.log(`frogger: TaskStop ${a.id} failed: ${String(error)}`)
+    })
+  }
+}

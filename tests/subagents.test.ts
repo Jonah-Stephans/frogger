@@ -206,3 +206,36 @@ test('the soft-stop message comes again in a later usage window', async ($, on) 
   expect(fresh.deny).toBeUndefined()
   expect(again.deny).toMatch(/nearly used up/)
 })
+
+test("at the hard stop a sub-agent's model request is refused and the running sub-agents are stopped", async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($, clock)
+  w.agents = [agent('a0', 'earlier search', 'completed'), agent('a1', 'review the diff'), agent('a2', 'run the tests')]
+  w.readings = [{ kind: 'five_hour', percentUsed: 95, resetsAt: iso(NOW + HOUR) }]
+
+  const refused = await request($, 't1', 'a1')
+  await clock.settle()
+
+  expect(w.requests).toEqual([])
+  expect(refused.answer).toMatch(/Frogger paused this session/)
+  expect(w.aborted).toEqual([])
+  expect(w.stopped.sort()).toEqual(['a1', 'a2'])
+})
+
+test('a weekly hard stop met by the main agent stops the background sub-agents too', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($, clock)
+  w.agents = [agent('a1', 'review the diff'), agent('a2', 'wait on its own sub-agent', 'waiting')]
+  w.readings = [{ kind: 'seven_day', percentUsed: 98, resetsAt: iso(NOW + 48 * HOUR) }]
+
+  await request($, 't1')
+  await clock.settle()
+  const late = await request($, 't2', 'a1')
+
+  expect(w.aborted).toEqual(['t1'])
+  expect(w.stopped.sort()).toEqual(['a1', 'a2'])
+  expect(late.answer).toMatch(/Frogger paused this session/)
+  expect(w.requests).toEqual([])
+})

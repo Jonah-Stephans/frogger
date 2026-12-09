@@ -1,6 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
-import { resetSubagents, softStop } from './subagents'
+import { cutOff, resetSubagents, softStop } from './subagents'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -181,6 +181,7 @@ export const register: Register = on => {
   // CronCreate, a sleeping Bash command).
   on('tool.call', async ($, e, next) => {
     const run = await getRun($)
+    // Frogger's own $.tool.call (TaskStop at the hard stop) never reaches this hook: a plugin's own hooks skip it.
     if (run === null) return next(e)
     if (run.pause === null || (await $.clock.now()) >= run.pause.until) {
       const deny = await softStop($, e)
@@ -208,6 +209,8 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     const pause = await verdict($)
     if (pause === null) return yield* next(e)
+    // Off the request's path, as $.prompt.submit is: stop the sub-agents still working, noting them for the wake.
+    $.clock.after(0, () => void cutOff($, e.agentId).catch(error => $.ui.log(`frogger: ${String(error)}`)))
     const text = pausedText(pause)
     yield { kind: 'text', index: 0, text }
     yield { kind: 'stop', stopReason: 'end_turn', usage: null }
