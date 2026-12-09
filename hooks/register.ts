@@ -197,7 +197,9 @@ export const register: Register = on => {
     const text = pausedText(pause)
     yield { kind: 'text', index: 0, text }
     yield { kind: 'stop', stopReason: 'end_turn', usage: null }
-    if (e.agentId === undefined) await $.turn.abort({ turnId: e.turnId })
+    // Past the yields a throw would hand the rest of the stream to the model, so a failed cancel is let go: the
+    // made-up response already ends the turn.
+    if (e.agentId === undefined) await $.turn.abort({ turnId: e.turnId }).catch(() => undefined)
     return { turnId: e.turnId, index: e.index, answer: text, toolUses: [], stopReason: 'end_turn', usage: null }
   })
 }
