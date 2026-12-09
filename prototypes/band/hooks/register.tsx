@@ -22,17 +22,13 @@ function words(state: BandState): Part[] {
     case 'working':
       return [name, { text: ' working, window 1 of 3' }]
     case 'wrapping':
-      return [name, { text: ' wrapping up before the 5-hour limit, window 1 of 3' }]
+      return [name, { text: ' wrapping up, window 1 of 3' }]
     case 'paused':
       return [name, { text: ' paused until 3:40 PM, then window 2 of 3' }]
     case 'plugged':
       return [name, { text: ' paused until plugged in' }]
     case 'warning':
-      return [
-        name,
-        { text: ' working, window 1 of 3. ' },
-        { text: "Can't keep this Mac awake, so it may sleep while paused.", color: 'warning' },
-      ]
+      return [name, { text: " working, window 1 of 3, can't keep this Mac awake", color: 'warning' }]
   }
 }
 
@@ -58,29 +54,12 @@ export const register: Register = on => {
     return { text: state ? `Band holds "${state}".` : 'Band cycles through every state.' }
   })
 
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    if (e.props.hasSurvey) return next(e)
+  // No rows of its own: a dim label at the right of the prompt footer, beside the engine's own mode labels
+  // ("focus", "memory paused"). Drawn on the terminal and in the Desktop app, with no other mod needed.
+  on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
     const t = await read($, now)
-    const state = (await read($, pinned)) ?? STATES[Math.floor(t / STEP_MS) % STATES.length] ?? "working"
-    const { Box, Text } = $.ui.resolve(e)
-
-    return (
-      <Box paddingX={2} width={e.props.bodyColumns}>
-        <Text wrap="truncate-end">
-          {words(state).map(p => (
-            <Text color={p.color} bold={p.bold}>
-              {p.text}
-            </Text>
-          ))}
-        </Text>
-      </Box>
-    )
-  })
-
-  // The band sits between the stats box and the input: this row goes last.
-  on('ui.render', { component: 'AbovePromptList' }, ($, e, next) => {
-    const mine = e.props.rows.filter(r => r.plugin === PLUGIN)
-    const others = e.props.rows.filter(r => r.plugin !== PLUGIN)
-    return next({ ...e, props: { ...e.props, rows: [...others, ...mine] } })
+    const state = (await read($, pinned)) ?? STATES[Math.floor(t / STEP_MS) % STATES.length] ?? 'working'
+    const label = words(state).map(p => p.text).join('').replace(/^Frogger /, 'frogger ')
+    return next({ ...e, props: { ...e.props, modes: [...e.props.modes, label] } })
   })
 }
