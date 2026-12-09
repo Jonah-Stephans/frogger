@@ -20,15 +20,15 @@ function words(state: BandState): Part[] {
   const name: Part = { text: 'Frogger', color: 'success', bold: true }
   switch (state) {
     case 'working':
-      return [name, { text: ' working, window 1 of 3' }]
+      return [name, { text: ' working, usage window 1 of 3' }]
     case 'wrapping':
-      return [name, { text: ' wrapping up, window 1 of 3' }]
+      return [name, { text: ' wrapping up, usage window 1 of 3' }]
     case 'paused':
-      return [name, { text: ' paused until 3:40 PM, then window 2 of 3' }]
+      return [name, { text: ' paused until 3:40 PM, then usage window 2 of 3' }]
     case 'plugged':
       return [name, { text: ' paused until plugged in' }]
     case 'warning':
-      return [name, { text: " working, window 1 of 3, can't keep this Mac awake", color: 'warning' }]
+      return [name, { text: " working, usage window 1 of 3, can't keep this Mac awake", color: 'warning' }]
   }
 }
 
@@ -54,12 +54,23 @@ export const register: Register = on => {
     return { text: state ? `Band holds "${state}".` : 'Band cycles through every state.' }
   })
 
-  // No rows of its own: a dim label at the right of the prompt footer, beside the engine's own mode labels
-  // ("focus", "memory paused"). Drawn on the terminal and in the Desktop app, with no other mod needed.
+  // No rows of its own: a label at the right of the prompt footer, after the engine's own mode labels ("focus",
+  // "memory paused"), which keep their drawing. Terminal and Desktop, with no other mod needed.
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
     const t = await read($, now)
     const state = (await read($, pinned)) ?? STATES[Math.floor(t / STEP_MS) % STATES.length] ?? 'working'
-    const label = words(state).map(p => p.text).join('').replace(/^Frogger /, 'frogger ')
-    return next({ ...e, props: { ...e.props, modes: [...e.props.modes, label] } })
+    const engine = await next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    return (
+      <Box>
+        {e.props.modes.length > 0 ? engine : null}
+        {e.props.modes.length > 0 ? <Text dimColor> & </Text> : null}
+        {words(state).map(p => (
+          <Text color={p.color} bold={p.bold} dimColor={p.color === undefined}>
+            {p.text}
+          </Text>
+        ))}
+      </Box>
+    )
   })
 }
