@@ -18,3 +18,6 @@ export function resumed(run: Run): Run {
   const isLimit = run.pause !== null && run.pause.windows.length > 0
   return { ...run, pause: null, window: windowOf(run) + (isLimit ? 1 : 0) }
 }
+
+// Whether the run is in the last usage window it may use: a stop there ends the run instead of pausing it.
+export const isLastWindow = (run: Run) => windowOf(run) >= capOf(run)

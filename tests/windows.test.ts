@@ -94,3 +94,30 @@ test('each pause and wake moves the run to its next usage window, the weekly wai
   expect(w.submitted.at(-1)).toMatch(/your weekly usage window is open again/)
   expect(w.submitted.at(-1)).toMatch(/usage window 3 of 3/)
 })
+
+test('a stop in the last usage window ends the run: no wake comes, and Frogger guards nothing after', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+  let at = NOW
+  for (const turnId of ['t1', 't2']) {
+    const reset = at + 2 * HOUR
+    await stopAt($, w, clock, at + HOUR, 'five_hour', reset, turnId)
+    at = reset + 5 * MINUTE
+    await clock.set(at)
+  }
+  expect(w.submitted.at(-1)).toMatch(/usage window 3 of 3/)
+  const wakes = w.submitted.length
+
+  const lastReset = at + 2 * HOUR
+  const refused = await stopAt($, w, clock, at + HOUR, 'five_hour', lastReset, 't3')
+
+  expect(refused.answer).toMatch(/Frogger ended the run/)
+  expect(refused.answer).toMatch(/3 usage windows/)
+  expect(w.aborted).toEqual(['t1', 't2', 't3'])
+  await clock.set(lastReset + DAY)
+  expect(w.submitted).toHaveLength(wakes)
+  w.requests = []
+  await request($, 't4')
+  expect(w.requests).toEqual(['t4'])
+})

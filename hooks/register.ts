@@ -1,6 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
-import { resumed, windowText } from './windows'
+import { capOf, isLastWindow, resumed, windowText } from './windows'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -57,8 +57,12 @@ async function overStops($: EngineInterface, now: number) {
     .filter(w => w.percentUsed >= stops[w.kind] && !(w.resetsAt !== undefined && w.resetsAt <= now))
 }
 
+// A stop: the pause in force, or the run's end when the stop came in its last usage window (`ended`, the run as it
+// was), which nothing wakes from.
+type Stop = Pause & { ended?: Run }
+
 // Whether the run must stop now, and until when: the pause in force, or a new one when a window is over its stop.
-async function verdict($: EngineInterface): Promise<Pause | null> {
+async function verdict($: EngineInterface): Promise<Stop | null> {
   const run = await getRun($)
   if (run === null) return null
   const now = await $.clock.now()
@@ -79,7 +83,11 @@ async function verdict($: EngineInterface): Promise<Pause | null> {
   return startPause($, run, { until: Math.max(...over.map(wakeAt)), windows: over.map(w => w.kind) }, now)
 }
 
-async function startPause($: EngineInterface, run: Run, pause: Pause, now: number) {
+async function startPause($: EngineInterface, run: Run, pause: Pause, now: number): Promise<Stop> {
+  if (isLastWindow(run)) {
+    await endRun($)
+    return { ...pause, ended: run }
+  }
   await $.state.set(RUN, { ...run, pause })
   armWake($, pause.until, now)
   return pause
@@ -125,8 +133,13 @@ async function wake($: EngineInterface, until: number) {
 // "your 5-hour usage window is", "your 5-hour and weekly usage windows are": always "usage window", since a bare
 // "window" reads as a window on screen.
 function windowsText(kinds: WindowKind[]) {
+  return `${windowsName(kinds)} ${kinds.length > 1 ? 'are' : 'is'}`
+}
+
+// "your 5-hour usage window", "your 5-hour and weekly usage windows"
+function windowsName(kinds: WindowKind[]) {
   const names = kinds.map(k => WINDOW_NAME[k]).join(' and ')
-  return kinds.length > 1 ? `your ${names} usage windows are` : `your ${names} usage window is`
+  return `your ${names} usage window${kinds.length > 1 ? 's' : ''}`
 }
 
 function pausedText(pause: Pause) {
@@ -134,6 +147,15 @@ function pausedText(pause: Pause) {
   return (
     `Frogger paused this session: ${windowsText(pause.windows)} at ${stop}. Frogger wakes the session by itself ` +
     `once ${reopens}. Type /frogger off to carry on now.`
+  )
+}
+
+// The run's last usage window is at its stop: the run is over and nothing wakes the session.
+function endedText(stop: Pause, run: Run) {
+  const stopped = stop.windows.length > 1 ? 'are at their stops' : 'is at its stop'
+  return (
+    `Frogger ended the run: ${windowsName(stop.windows)} ${stopped}, and the run has used ` +
+    `its ${capOf(run)} usage windows. Nothing will wake this session.`
   )
 }
 
@@ -202,9 +224,9 @@ export const register: Register = on => {
   })
 
   on('turn.step', async function* ($, e, next) {
-    const pause = await verdict($)
-    if (pause === null) return yield* next(e)
-    const text = pausedText(pause)
+    const stop = await verdict($)
+    if (stop === null) return yield* next(e)
+    const text = stop.ended ? endedText(stop, stop.ended) : pausedText(stop)
     yield { kind: 'text', index: 0, text }
     yield { kind: 'stop', stopReason: 'end_turn', usage: null }
     // Past the yields a throw would hand the rest of the stream to the model, so a failed cancel is let go: the
