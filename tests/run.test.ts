@@ -175,3 +175,38 @@ test('with both windows over their stops the wait runs to the later reset', asyn
   expect(w.submitted).toHaveLength(before + 1)
   expect(w.submitted[before]).toMatch(/the 5-hour and weekly windows are open again/)
 })
+
+test('a window dropped from the readings after its reset lets the first turn after the wake through', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+  const reset = NOW + HOUR
+  w.readings = [
+    { kind: 'five_hour', percentUsed: 96, resetsAt: iso(reset) },
+    { kind: 'seven_day', percentUsed: 60, resetsAt: iso(NOW + 48 * HOUR) },
+  ]
+  await request($, 't1')
+
+  await clock.set(reset + 5 * MINUTE)
+  w.readings = [{ kind: 'seven_day', percentUsed: 60, resetsAt: iso(NOW + 48 * HOUR) }]
+  const response = await request($, 't2')
+
+  expect(response.answer).toBe('working')
+  expect(w.requests).toEqual(['t2'])
+})
+
+test('a stale reading whose reset has passed counts as reset too', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+  const reset = NOW + HOUR
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(reset) }]
+  await request($, 't1')
+
+  await clock.set(reset + 5 * MINUTE)
+  const response = await request($, 't2')
+
+  expect(response.answer).toBe('working')
+})
