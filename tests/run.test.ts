@@ -210,3 +210,42 @@ test('a stale reading whose reset has passed counts as reset too', async ($, on)
 
   expect(response.answer).toBe('working')
 })
+
+test('a message typed into a paused session is refused, and the wake still comes at its time', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+  const reset = NOW + 2 * HOUR
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(reset) }]
+  await request($, 't1')
+  const before = w.submitted.length
+
+  await clock.set(NOW + HOUR)
+  w.readings = [{ kind: 'five_hour', percentUsed: 12, resetsAt: iso(NOW + 6 * HOUR) }]
+  const typed = await request($, 't2')
+
+  expect(typed.answer).toMatch(/Frogger paused this session/)
+  expect(w.requests).toEqual([])
+  expect(w.aborted).toEqual(['t1', 't2'])
+
+  await clock.set(reset + 5 * MINUTE)
+  expect(w.submitted).toHaveLength(before + 1)
+  expect(w.submitted[before]).toMatch(/open again/)
+})
+
+test('while paused the agent can run no tool, so it cannot set a wake time of its own', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: 'scheduled' }))
+  await start($)
+  await turnOn($, clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(NOW + HOUR) }]
+  await request($, 't1')
+
+  const scheduled = await $.tool.call({ tool: 'ScheduleWakeup', delaySeconds: 60, reason: 'resume', prompt: 'go' })
+  const slept = await $.tool.call({ tool: 'Bash', command: 'sleep 3600' })
+
+  expect(scheduled.deny).toMatch(/Frogger has paused this session/)
+  expect(slept.deny).toMatch(/Frogger has paused this session/)
+})

@@ -144,6 +144,14 @@ export const register: Register = on => {
     return { text: 'Frogger: setting up the run.' }
   })
 
+  // While paused nothing runs: no tool that spends, and none that could wake the session early (ScheduleWakeup,
+  // CronCreate, a sleeping Bash command).
+  on('tool.call', async ($, e, next) => {
+    const run = await getRun($)
+    if (run === null || run.pause === null || (await $.clock.now()) >= run.pause.until) return next(e)
+    return { deny: 'Frogger has paused this session until the usage window reopens, and wakes it by itself then.' }
+  })
+
   on('tool.call', { tool: TOOL_START }, async ($, e) => {
     const goal = typeof e.goal === 'string' ? e.goal.trim() : ''
     if (goal === '') return { deny: 'frogger_start needs the goal, with what counts as done.' }
