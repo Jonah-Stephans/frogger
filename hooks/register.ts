@@ -12,7 +12,7 @@ const HARD_STOP: Record<WindowKind, number> = { five_hour: 95, seven_day: 98 }
 
 // For a hand run: `FROGGER_TEST_THRESHOLDS=<5-hour>,<weekly>` in the session's environment replaces the hard stops.
 async function hardStops($: EngineInterface): Promise<Record<WindowKind, number>> {
-  const [fiveHour, weekly] = ((await $.env.get('FROGGER_TEST_THRESHOLDS')) ?? '').split(',').map(Number)
+  const [fiveHour = NaN, weekly = NaN] = ((await $.env.get('FROGGER_TEST_THRESHOLDS')) ?? '').split(',').map(Number)
   if (!Number.isFinite(fiveHour) || !Number.isFinite(weekly)) return HARD_STOP
   return { five_hour: fiveHour, seven_day: weekly }
 }
@@ -104,19 +104,23 @@ async function wake($: EngineInterface, until: number) {
   await $.prompt.submit({ text: wakeText(run.pause, run.goal) })
 }
 
-const windowsText = (kinds: WindowKind[]) => kinds.map(k => WINDOW_NAME[k]).join(' and ')
+// "your 5-hour usage window is", "your 5-hour and weekly usage windows are": always "usage window", since a bare
+// "window" reads as a window on screen.
+function windowsText(kinds: WindowKind[]) {
+  const names = kinds.map(k => WINDOW_NAME[k]).join(' and ')
+  return kinds.length > 1 ? `your ${names} usage windows are` : `your ${names} usage window is`
+}
 
 function pausedText(pause: Pause) {
-  const windows = windowsText(pause.windows)
-  const plural = pause.windows.length > 1 ? 'windows are' : 'window is'
-  return `Frogger paused this session: the ${windows} ${plural} at its stop. Frogger wakes the session by itself when it reopens. Type /frogger off to carry on now.`
+  const [stop, reopens] = pause.windows.length > 1 ? ['their stops', 'they reopen'] : ['its stop', 'it reopens']
+  return (
+    `Frogger paused this session: ${windowsText(pause.windows)} at ${stop}. Frogger wakes the session by itself ` +
+    `once ${reopens}. Type /frogger off to carry on now.`
+  )
 }
 
-function wakeText(pause: Pause, goal: string) {
-  const windows = windowsText(pause.windows)
-  const plural = pause.windows.length > 1 ? 'windows are' : 'window is'
-  return `Frogger woke this session: the ${windows} ${plural} open again. Carry on toward the goal: ${goal}`
-}
+const wakeText = (pause: Pause, goal: string) =>
+  `Frogger woke this session: ${windowsText(pause.windows)} open again. Carry on toward the goal: ${goal}`
 
 const startedPrompt = (goal: string) =>
   [

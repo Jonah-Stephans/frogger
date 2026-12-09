@@ -128,7 +128,7 @@ test('after a 5-hour stop the session wakes by itself at the reset plus 5 minute
   await clock.set(reset + 5 * MINUTE)
   expect(w.submitted).toHaveLength(before + 1)
   const wake = w.submitted[before]
-  expect(wake).toMatch(/the 5-hour window is open again/)
+  expect(wake).toMatch(/your 5-hour usage window is open again/)
   expect(wake).toContain('ship issue 412')
 })
 
@@ -144,7 +144,7 @@ test('a weekly stop waits for the weekly reset, not the 5-hour one', async ($, o
     { kind: 'seven_day', percentUsed: 98, resetsAt: iso(weeklyReset) },
   ]
   const refused = await request($, 't1')
-  expect(refused.answer).toMatch(/weekly/)
+  expect(refused.answer).toMatch(/your weekly usage window is at its stop/)
   const before = w.submitted.length
 
   await clock.set(fiveHourReset + 5 * MINUTE)
@@ -152,7 +152,7 @@ test('a weekly stop waits for the weekly reset, not the 5-hour one', async ($, o
 
   await clock.set(weeklyReset + 5 * MINUTE)
   expect(w.submitted).toHaveLength(before + 1)
-  expect(w.submitted[before]).toMatch(/the weekly window is open again/)
+  expect(w.submitted[before]).toMatch(/your weekly usage window is open again/)
 })
 
 test('with both windows over their stops the wait runs to the later reset', async ($, on) => {
@@ -174,7 +174,7 @@ test('with both windows over their stops the wait runs to the later reset', asyn
 
   await clock.set(fiveHourReset + 5 * MINUTE)
   expect(w.submitted).toHaveLength(before + 1)
-  expect(w.submitted[before]).toMatch(/the 5-hour and weekly windows are open again/)
+  expect(w.submitted[before]).toMatch(/your 5-hour and weekly usage windows are open again/)
 })
 
 test('a window dropped from the readings after its reset lets the first turn after the wake through', async ($, on) => {
@@ -315,5 +315,5 @@ test('FROGGER_TEST_THRESHOLDS moves the hard stops, for a hand run', async ($, o
   const refused = await request($, 't2')
 
   expect(w.requests).toEqual(['t1'])
-  expect(refused.answer).toMatch(/the 5-hour window is at its stop/)
+  expect(refused.answer).toMatch(/your 5-hour usage window is at its stop/)
 })
