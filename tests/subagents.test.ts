@@ -16,6 +16,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
 function world(on: On) {
   const w = {
     readings: [] as SessionRateLimit[],
+    isUsageUnreadable: false,
     agents: [] as AgentInfo[],
     stopped: [] as string[],
     ran: [] as string[],
@@ -28,7 +29,10 @@ function world(on: On) {
   on('tool.register', (_, e) => ({ value: { tool: `mcp__frogger__${e.name}` } }))
   on('command.run', () => ({ text: '' }))
   on('ui.log', () => ({ value: undefined }))
-  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: w.readings } }))
+  on('session.usage', () => {
+    if (w.isUsageUnreadable) throw new Error('usage unavailable')
+    return { value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: w.readings } }
+  })
   on('agent.list', () => ({ value: w.agents }))
   on('turn.abort', (_, e) => {
     w.aborted.push(e.turnId)
@@ -287,4 +291,18 @@ test('a wake with no sub-agents cut off lists none, and a later wake does not re
   expect(w.submitted[0]).toMatch(/review the diff/)
   expect(w.submitted[1]).not.toMatch(/review the diff/)
   expect(w.submitted[1]).not.toMatch(/sub-agent/)
+})
+
+test("when usage can't be read, new sub-agents are refused and other calls run", async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($, clock)
+  w.isUsageUnreadable = true
+
+  const refused = await launch($)
+  const read = await $.tool.call({ tool: 'Read', file_path: 'a.ts' })
+
+  expect(refused.deny).toMatch(/Start no new work/)
+  expect(read.deny).toBeUndefined()
+  expect(w.ran).toEqual(['Read'])
 })

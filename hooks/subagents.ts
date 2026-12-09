@@ -45,11 +45,14 @@ async function overSoftStops($: EngineInterface): Promise<WindowKind[]> {
     .map(w => w.kind)
 }
 
-function softStopText(kinds: WindowKind[]) {
-  const names = kinds.map(k => WINDOW_NAME[k]).join(' and ')
-  const window = kinds.length > 1 ? `${names} usage windows are` : `${names} usage window is`
+function softStopText(kinds: WindowKind[] | 'unreadable') {
+  const names = kinds === 'unreadable' ? '' : kinds.map(k => WINDOW_NAME[k]).join(' and ')
+  const why =
+    kinds === 'unreadable'
+      ? "Frogger can't read your usage right now"
+      : `Frogger: your ${names} usage ${kinds.length > 1 ? 'windows are' : 'window is'} nearly used up`
   return (
-    `Frogger: your ${window} nearly used up, so stop at a clean point. Start no new work and launch no new ` +
+    `${why}, so stop at a clean point. Start no new work and launch no new ` +
     'sub-agents. Let the sub-agents already running finish, then end your turn. Frogger pauses the session and ' +
     'wakes it when the usage window reopens, and the work carries on from there.'
   )
@@ -60,7 +63,9 @@ function softStopText(kinds: WindowKind[]) {
 // usage window, and only when no sub-agent is running (an orchestrator hears it when it next launches one).
 // Sub-agents' calls and Frogger's own tools always run.
 export async function softStop($: EngineInterface, e: ToolCallInput): Promise<string | undefined> {
-  const over = await overSoftStops($)
+  const over = await overSoftStops($).catch(() => 'unreadable' as const)
+  // Unread usage counts as over for a launch, the one call the soft stop must hold; the hard stop guards the rest.
+  if (over === 'unreadable') return e.tool === 'Agent' ? softStopText(over) : undefined
   const { isSoftStopTold } = await getSubagents($)
   if (over.length === 0) {
     if (isSoftStopTold) await setSubagents($, { isSoftStopTold: false })
