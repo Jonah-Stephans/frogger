@@ -1,0 +1,112 @@
+import type { Engine, MockClock } from 'claude-code/testing'
+import type { On, SessionRateLimit } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
+
+const NOW = 1_800_000_000_000
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+
+// What the engine stamps on a command Jonah types.
+const TYPED = { origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
+
+const iso = (ms: number) => new Date(ms).toISOString()
+
+// Stands for the engine and the model beneath the mod. `readings` is the account's usage as the last API
+// response reported it; the rest records what the mod did: requests that reached the model, turns it
+// cancelled and prompts it submitted.
+function world(on: On) {
+  const w = {
+    readings: [] as SessionRateLimit[],
+    requests: [] as string[],
+    aborted: [] as string[],
+    submitted: [] as string[],
+  }
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__frogger__${e.name}` } }))
+  on('ui.log', () => ({ value: undefined }))
+  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: w.readings } }))
+  on('turn.abort', (_, e) => {
+    w.aborted.push(e.turnId)
+    return { value: undefined }
+  })
+  on('prompt.submit', (_, e) => {
+    w.submitted.push(e.text)
+    return { text: e.text }
+  })
+  on('turn.step', async function* (_, e) {
+    w.requests.push(e.turnId)
+    yield { kind: 'text', index: 0, text: 'working' }
+    return { turnId: e.turnId, index: e.index, answer: 'working', toolUses: [], stopReason: 'end_turn', usage: null }
+  })
+  return w
+}
+
+// One model request of a turn, as the engine sends it; resolves to the response the chain settled on.
+async function request($: Engine, turnId: string) {
+  const stream = $.turn.step({ turnId, index: 0, model: 'claude-opus-5-5', messageCount: 1 })
+  for (;;) {
+    const item = await stream.next()
+    if (item.done) return item.value
+  }
+}
+
+async function start($: Engine) {
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+}
+
+test('while Frogger is off, a request past the hard stop goes to the model and nothing else happens', async ($, on) => {
+  const w = world(on)
+  mock.clock(on, { now: NOW })
+  w.readings = [
+    { kind: 'five_hour', percentUsed: 99, resetsAt: iso(NOW + HOUR) },
+    { kind: 'seven_day', percentUsed: 99.5, resetsAt: iso(NOW + 24 * HOUR) },
+  ]
+  await start($)
+
+  const response = await request($, 't1')
+
+  expect(response.answer).toBe('working')
+  expect(w.requests).toEqual(['t1'])
+  expect(w.aborted).toEqual([])
+  expect(w.submitted).toEqual([])
+})
+
+// Jonah types `/frogger <goal>`; the agent, following the skill, starts the run once "done" is clear.
+async function turnOn($: Engine, clock: MockClock, goal = 'ship issue 412: done when its PR is open and CI is green') {
+  const ran = await $.command.run({ command: 'frogger', args: goal, ...TYPED })
+  await clock.settle()
+  const started = await $.tool.call({ tool: 'mcp__frogger__frogger_start', goal })
+  return { ran, started }
+}
+
+test('/frogger hands the goal to the skill, and the agent turns Frogger on', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+
+  const { started } = await turnOn($, clock, 'ship issue 412')
+
+  expect(w.submitted).toHaveLength(1)
+  expect(w.submitted[0]).toContain('frogger skill')
+  expect(w.submitted[0]).toContain('ship issue 412')
+  expect(started).toMatchObject({ result: expect.stringContaining('Frogger is on') })
+})
+
+test('at the 5-hour hard stop the model request is refused and the turn is cancelled', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+
+  w.readings = [{ kind: 'five_hour', percentUsed: 94.9, resetsAt: iso(NOW + HOUR) }]
+  await request($, 't1')
+  expect(w.requests).toEqual(['t1'])
+
+  w.readings = [{ kind: 'five_hour', percentUsed: 95, resetsAt: iso(NOW + HOUR) }]
+  const refused = await request($, 't1')
+
+  expect(w.requests).toEqual(['t1'])
+  expect(refused.answer).toMatch(/Frogger paused this session/)
+  expect(w.aborted).toEqual(['t1'])
+})

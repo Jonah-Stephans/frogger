@@ -1,0 +1,16 @@
+// A usage window Frogger guards, as Claude Code's readings name it.
+export type WindowKind = 'five_hour' | 'seven_day'
+
+// A pause: the windows over their stops and when the session wakes, in `$.clock.now()` milliseconds.
+export type Pause = { until: number; windows: WindowKind[] }
+
+// A Frogger run, kept per session; `null` while Frogger is off.
+export type Run = { goal: string; pause: Pause | null }
+
+declare module 'claude-code' {
+  interface PluginState {
+    frogger: {
+      run: Run | null
+    }
+  }
+}

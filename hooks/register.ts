@@ -1,3 +1,119 @@
-import type { Register } from 'claude-code'
+import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
+import type { Pause, Run, WindowKind } from '../types'
 
-export const register: Register = () => {}
+// Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
+// request first checks the account's usage; at the hard stop the request is refused without calling the
+// model, the main turn is cancelled, and the session waits for the window to reopen. While Frogger is off
+// every hook passes its event on untouched.
+
+const RUN = { plugin: 'frogger', key: 'run' } as const
+
+const HARD_STOP: Record<WindowKind, number> = { five_hour: 95, seven_day: 98 }
+
+const WINDOW_NAME: Record<WindowKind, string> = { five_hour: '5-hour', seven_day: 'weekly' }
+
+const TOOL_START = 'mcp__frogger__frogger_start'
+const TOOL_DONE = 'mcp__frogger__frogger_done'
+
+async function getRun($: EngineInterface): Promise<Run | null> {
+  const { value = null } = await $.state.get(RUN)
+  return value
+}
+
+const isGuarded = (w: SessionRateLimit): w is SessionRateLimit & { kind: WindowKind } => w.kind in HARD_STOP
+
+// The windows over their hard stop now, with when each resets. A window whose reset time has passed counts as
+// reset: Claude Code drops it from the readings then, and a stale reading must not hold a run that is free to go.
+async function overStops($: EngineInterface, now: number) {
+  const { rateLimits } = await $.session.usage()
+  return rateLimits
+    .filter(isGuarded)
+    .map(w => ({ kind: w.kind, percentUsed: w.percentUsed, resetsAt: w.resetsAt ? Date.parse(w.resetsAt) : undefined }))
+    .filter(w => w.percentUsed >= HARD_STOP[w.kind] && !(w.resetsAt !== undefined && w.resetsAt <= now))
+}
+
+// Whether the run must stop now, and until when: the pause in force, or a new one when a window is over its stop.
+async function verdict($: EngineInterface): Promise<Pause | null> {
+  const run = await getRun($)
+  if (run === null) return null
+  const now = await $.clock.now()
+  if (run.pause !== null && now < run.pause.until) return run.pause
+  const over = await overStops($, now)
+  if (over.length === 0) {
+    if (run.pause !== null) await $.state.set(RUN, { ...run, pause: null })
+    return null
+  }
+  const pause: Pause = { until: now, windows: over.map(w => w.kind) }
+  await $.state.set(RUN, { ...run, pause })
+  return pause
+}
+
+const windowsText = (kinds: WindowKind[]) => kinds.map(k => WINDOW_NAME[k]).join(' and ')
+
+function pausedText(pause: Pause) {
+  const windows = windowsText(pause.windows)
+  const plural = pause.windows.length > 1 ? 'windows are' : 'window is'
+  return `Frogger paused this session: the ${windows} ${plural} at its stop. Frogger wakes the session by itself when it reopens. Type /frogger off to carry on now.`
+}
+
+const startedPrompt = (goal: string) =>
+  [
+    'Run this with Frogger. Load the frogger skill (the Skill tool, `frogger:frogger`) and follow it, starting the run',
+    `with frogger_start once "done" is clear. The goal: ${goal || 'the work in this conversation so far.'}`,
+  ].join(' ')
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    const result = await next(e)
+    await $.command.register({
+      name: 'frogger',
+      description: 'Run this session to its goal without paying for overage. /frogger off ends the run.',
+      argumentHint: '[goal] | off',
+      immediate: true,
+    })
+    await $.tool.register({
+      name: 'frogger_start',
+      description:
+        'Starts a Frogger run toward a goal, once the frogger skill has made sure what "done" means. Pass the goal and what done means.',
+      inputSchema: {
+        type: 'object',
+        properties: { goal: { type: 'string', description: 'The goal and what counts as done' } },
+        required: ['goal'],
+      },
+    })
+    await $.tool.register({
+      name: 'frogger_done',
+      description: 'Ends the Frogger run: call it once the goal is met.',
+    })
+    return result
+  })
+
+  on('command.run', { command: 'frogger' }, async ($, e) => {
+    const goal = e.args.trim()
+    if ((await getRun($)) !== null) return { text: 'Frogger is already on.' }
+    // A command can't submit while it holds the turn; a timer is a later event, and the prompt waits for idle.
+    $.clock.after(0, () => void $.prompt.submit({ text: startedPrompt(goal) }))
+    return { text: 'Frogger: setting up the run.' }
+  })
+
+  on('tool.call', { tool: TOOL_START }, async ($, e) => {
+    const goal = typeof e.goal === 'string' ? e.goal.trim() : ''
+    if (goal === '') return { deny: 'frogger_start needs the goal, with what counts as done.' }
+    const run = await getRun($)
+    if (run !== null) return { result: `Frogger is already on, for: ${run.goal}` }
+    await $.state.set(RUN, { goal, pause: null })
+    return { result: `Frogger is on. Goal: ${goal}` }
+  })
+
+  on('tool.call', { tool: TOOL_DONE }, async () => ({ result: 'Frogger is not on.' }))
+
+  on('turn.step', async function* ($, e, next) {
+    const pause = await verdict($)
+    if (pause === null) return yield* next(e)
+    const text = pausedText(pause)
+    yield { kind: 'text', index: 0, text }
+    yield { kind: 'stop', stopReason: 'end_turn', usage: null }
+    if (e.agentId === undefined) await $.turn.abort({ turnId: e.turnId })
+    return { turnId: e.turnId, index: e.index, answer: text, toolUses: [], stopReason: 'end_turn', usage: null }
+  })
+}
