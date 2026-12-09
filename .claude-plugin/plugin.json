@@ -1,0 +1,5 @@
+{
+  "name": "frogger",
+  "version": "0.1.0",
+  "description": "Runs a Claude Code session to its goal on a subscription: stops short of the 5-hour and weekly limits and wakes the session when the window reopens"
+}
