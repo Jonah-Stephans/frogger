@@ -1,0 +1,132 @@
+import type { Engine, MockClock } from 'claude-code/testing'
+import type { On, SessionRateLimit } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
+
+// Frogger 6 (dotfiles#99): a gap or a crash never turns into overage, and a reload or a restart keeps the wait.
+
+const NOW = 1_800_000_000_000
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const SESSION = 'session-1'
+
+const iso = (ms: number) => new Date(ms).toISOString()
+
+// Stands for the engine and the model beneath the mod, with the failures these tests switch on: `usageBroken`
+// (Claude Code can't read the account's usage), `envBroken` and `clockBroken` (a `$` call the guards make
+// fails, so the guard throws). `requests` are the requests that reached the model, `aborted` the turns the mod
+// cancelled, `submitted` the prompts it sent, `ran` the tool calls that ran. `forgetState()` stands for a new
+// process: the session's state reads empty until the mod writes it again; the store keeps what it held.
+function world(on: On, options: { env?: Record<string, string>; store?: Record<string, unknown> } = {}) {
+  const env = options.env ?? {}
+  const store = new Map(Object.entries(options.store ?? {}))
+  const w = {
+    readings: [] as SessionRateLimit[],
+    usageBroken: false,
+    envBroken: false,
+    clockBroken: false,
+    requests: [] as string[],
+    aborted: [] as string[],
+    submitted: [] as string[],
+    ran: [] as string[],
+    isStateForgotten: false,
+    forgetState() {
+      w.isStateForgotten = true
+    },
+    clock: undefined as unknown as MockClock,
+  }
+  // mock.clock answers `$.clock`; its `clock.now` answer is wrapped so a test can make it fail.
+  const onWithBreakableClock = ((event: string, ...rest: unknown[]) => {
+    if (event !== 'clock.now') return (on as (...a: unknown[]) => unknown)(event, ...rest)
+    const hook = rest[rest.length - 1] as (...a: unknown[]) => unknown
+    const wrapped = (...a: unknown[]) => (w.clockBroken ? { deny: 'the clock is broken' } : hook(...a))
+    return (on as (...a: unknown[]) => unknown)(event, ...rest.slice(0, -1), wrapped)
+  }) as On
+  w.clock = mock.clock(onWithBreakableClock, { now: NOW })
+  on('env.get', (_, e) => (w.envBroken ? { deny: 'the environment is broken' } : { value: env[e.name] }))
+  on('store.get', (_, e) => ({ value: store.get(e.key) }))
+  on('store.set', (_, e) => {
+    store.set(e.key, JSON.parse(JSON.stringify(e.value)))
+    return { value: undefined }
+  })
+  on('store.delete', (_, e) => {
+    store.delete(e.key)
+    return { value: undefined }
+  })
+  on('state.get', (_, e, next) => (w.isStateForgotten ? { value: { value: undefined, version: 0 } } : next(e)))
+  on('state.set', (_, e, next) => {
+    w.isStateForgotten = false
+    return next(e)
+  })
+  on('session.id', () => ({ value: SESSION }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__frogger__${e.name}` } }))
+  on('command.run', () => ({ text: '' }))
+  on('ui.log', () => ({ value: undefined }))
+  on('session.usage', () =>
+    w.usageBroken
+      ? { deny: 'usage is unreadable' }
+      : { value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: w.readings } },
+  )
+  on('turn.abort', (_, e) => {
+    w.aborted.push(e.turnId)
+    return { value: undefined }
+  })
+  on('prompt.submit', (_, e) => {
+    w.submitted.push(e.text)
+    return { text: e.text }
+  })
+  on('tool.call', (_, e) => {
+    w.ran.push(e.tool)
+    return { result: 'ran' }
+  })
+  on('turn.step', async function* (_, e) {
+    w.requests.push(e.turnId)
+    yield { kind: 'text', index: 0, text: 'working' }
+    return { turnId: e.turnId, index: e.index, answer: 'working', toolUses: [], stopReason: 'end_turn', usage: null }
+  })
+  return w
+}
+
+// One model request of a turn, as the engine sends it; resolves to the response the chain settled on.
+async function request($: Engine, turnId: string) {
+  const stream = $.turn.step({ turnId, index: 0, model: 'claude-opus-5-5', messageCount: 1 })
+  for (;;) {
+    const item = await stream.next()
+    if (item.done) return item.value
+  }
+}
+
+async function start($: Engine) {
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+}
+
+// The agent, following the skill, turns Frogger on once "done" is clear.
+const turnOn = ($: Engine, goal = 'ship issue 412: done when its PR is open') =>
+  $.tool.call({ tool: 'mcp__frogger__frogger_start', goal })
+
+const SUBSCRIPTION: SessionRateLimit[] = [
+  { kind: 'five_hour', percentUsed: 20, resetsAt: iso(NOW + 3 * HOUR) },
+  { kind: 'seven_day', percentUsed: 40, resetsAt: iso(NOW + 72 * HOUR) },
+]
+
+test('an error reading usage counts as over the hard stop, and Frogger looks again 10 minutes later', async ($, on) => {
+  const w = world(on)
+  w.readings = SUBSCRIPTION
+  await start($)
+  await turnOn($)
+
+  w.usageBroken = true
+  const refused = await request($, 't1')
+
+  expect(w.requests).toEqual([])
+  expect(w.aborted).toEqual(['t1'])
+  expect(refused.answer).toMatch(/couldn't read your usage/)
+
+  w.usageBroken = false
+  await w.clock.set(NOW + 10 * MINUTE - 1)
+  expect(w.submitted).toEqual([])
+  await w.clock.set(NOW + 10 * MINUTE)
+  expect(w.submitted).toHaveLength(1)
+  const response = await request($, 't2')
+  expect(response.answer).toBe('working')
+})

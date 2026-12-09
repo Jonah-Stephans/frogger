@@ -1,5 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
+import { readUsage, UNREADABLE_PAUSED_TEXT, unreadablePause, unreadableWakeText } from './fail-closed'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -45,10 +46,12 @@ async function getRun($: EngineInterface): Promise<Run | null> {
 
 const isGuarded = (w: SessionRateLimit): w is SessionRateLimit & { kind: WindowKind } => w.kind in HARD_STOP
 
-// The windows over their hard stop now, with when each resets. A window whose reset time has passed counts as
-// reset: Claude Code drops it from the readings then, and a stale reading must not hold a run that is free to go.
+// The windows over their hard stop now, with when each resets, or null when the usage couldn't be read. A window
+// whose reset time has passed counts as reset: Claude Code drops it from the readings then, and a stale reading
+// must not hold a run that is free to go.
 async function overStops($: EngineInterface, now: number) {
-  const { rateLimits } = await $.session.usage()
+  const rateLimits = await readUsage($)
+  if (rateLimits === null) return null
   const stops = await hardStops($)
   return rateLimits
     .filter(isGuarded)
@@ -70,6 +73,7 @@ async function verdict($: EngineInterface): Promise<Pause | null> {
     }
   }
   const over = await overStops($, now)
+  if (over === null) return startPause($, run, unreadablePause(now), now)
   if (over.length === 0) {
     if (run.pause !== null) await $.state.set(RUN, { ...run, pause: null })
     return null
@@ -128,6 +132,7 @@ function windowsText(kinds: WindowKind[]) {
 }
 
 function pausedText(pause: Pause) {
+  if (pause.cause === 'unreadable') return UNREADABLE_PAUSED_TEXT
   const [stop, reopens] = pause.windows.length > 1 ? ['their stops', 'they reopen'] : ['its stop', 'it reopens']
   return (
     `Frogger paused this session: ${windowsText(pause.windows)} at ${stop}. Frogger wakes the session by itself ` +
@@ -136,7 +141,7 @@ function pausedText(pause: Pause) {
 }
 
 const wakeText = (pause: Pause, goal: string) =>
-  `Frogger woke this session: ${windowsText(pause.windows)} open again. Carry on toward the goal: ${goal}`
+  pause.cause === 'unreadable' ? unreadableWakeText(goal) : `Frogger woke this session: ${windowsText(pause.windows)} open again. Carry on toward the goal: ${goal}`
 
 const TOOLS = [
   {
