@@ -171,3 +171,79 @@ test('without a cap the run has 3 usage windows', async ($, on) => {
   const started = await turnOn($, clock)
   expect(started).toMatchObject({ result: expect.stringContaining('up to 3 usage windows') })
 })
+
+// The main agent's turn ends with `answer`; resolves to the text shown for it.
+async function turnEnds($: Engine, turnId: string, agentId?: string) {
+  return $.turn.complete({ turnId, answer: 'done for now', durationMs: 1, isAborted: false, reason: 'answer', ...(agentId ? { agentId } : {}) })
+}
+
+test('at the soft stop of the last usage window the agent is told once to report, and the run ends with its turn', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock, { cap: 1 })
+  const reset = NOW + 3 * HOUR
+
+  w.readings = [{ kind: 'five_hour', percentUsed: 89.9, resetsAt: iso(reset) }]
+  expect(await $.tool.call({ tool: 'Bash', command: 'npm test' })).toMatchObject({ result: 'ran' })
+
+  w.readings = [{ kind: 'five_hour', percentUsed: 90, resetsAt: iso(reset) }]
+  const told = await $.tool.call({ tool: 'Bash', command: 'npm test' })
+  expect(told.deny).toMatch(/last usage window \(1 of 1\)/)
+  expect(told.deny).toMatch(/Start no new work/)
+  expect(told.deny).toMatch(/where things stand/)
+  expect(await $.tool.call({ tool: 'Read', file_path: '/notes.md' })).toMatchObject({ result: 'ran' })
+
+  const shown = await turnEnds($, 't1')
+  await clock.settle()
+  expect(shown.text).toMatch(/Frogger ended the run/)
+  expect(w.submitted).toEqual([])
+
+  w.readings = [{ kind: 'five_hour', percentUsed: 99, resetsAt: iso(reset) }]
+  await request($, 't2')
+  expect(w.requests).toEqual(['t2'])
+  await clock.set(reset + HOUR)
+  expect(w.submitted).toEqual([])
+})
+
+test('the weekly soft stop counts in the last usage window too, and a sub-agent is let finish', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock, { cap: 1 })
+  w.readings = [{ kind: 'seven_day', percentUsed: 95, resetsAt: iso(NOW + 2 * DAY) }]
+
+  expect(await $.tool.call({ tool: 'Bash', command: 'npm test', agentId: 'a1' })).toMatchObject({ result: 'ran' })
+  await turnEnds($, 's1', 'a1')
+  const told = await $.tool.call({ tool: 'Bash', command: 'npm test' })
+  expect(told.deny).toMatch(/last usage window/)
+})
+
+test('a last usage window that reaches its soft stop with no tool call left still ends the run, and the agent is asked to report', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock, { cap: 1 })
+  w.readings = [{ kind: 'five_hour', percentUsed: 92, resetsAt: iso(NOW + HOUR) }]
+
+  const shown = await turnEnds($, 't1')
+  await clock.settle()
+
+  expect(shown.text).toMatch(/Frogger ended the run/)
+  expect(w.submitted).toHaveLength(1)
+  expect(w.submitted[0]).toMatch(/where things stand/)
+  expect(w.submitted[0]).toContain('ship issue 412')
+  expect(await $.tool.call({ tool: 'Bash', command: 'git status' })).toMatchObject({ result: 'ran' })
+})
+
+test('before the last usage window, a turn that ends at the soft stop leaves the run on', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock, { cap: 2 })
+  w.readings = [{ kind: 'five_hour', percentUsed: 92, resetsAt: iso(NOW + HOUR) }]
+
+  const shown = await turnEnds($, 't1')
+  await clock.settle()
+
+  expect(shown.text).toBe('done for now')
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(NOW + HOUR) }]
+  const refused = await request($, 't2')
+  expect(refused.answer).toMatch(/Frogger paused this session/)
+})

@@ -1,4 +1,5 @@
-import type { Run } from '../types'
+import type { EngineInterface, SessionRateLimit } from 'claude-code'
+import type { Run, WindowKind } from '../types'
 
 // A run's usage windows (dotfiles#98). The run starts in usage window 1; each pause for the 5-hour or weekly limit
 // followed by a resume moves it to the next, a weekly wait counting as one. It may use `cap` of them, 3 unless the
@@ -43,4 +44,61 @@ export function capFrom(input: { cap?: unknown; capConfirmed?: unknown }): { cap
     }
   }
   return { cap }
+}
+
+// How far below each hard stop the soft stop sits: 5-hour 90 to 95, weekly 95 to 98. Measured from the hard stops in
+// force, so a hand run's FROGGER_TEST_THRESHOLDS moves both.
+const SOFT_GAP: Record<WindowKind, number> = { five_hour: 5, seven_day: 3 }
+
+const RUN = { plugin: 'frogger', key: 'run' } as const
+
+// Whether a usage window is at its soft stop now; a reading whose reset has passed counts as reset.
+async function atSoftStop($: EngineInterface, hard: Record<WindowKind, number>) {
+  const [{ rateLimits }, now] = await Promise.all([$.session.usage(), $.clock.now()])
+  return rateLimits.some((w: SessionRateLimit) => {
+    if (w.kind !== 'five_hour' && w.kind !== 'seven_day') return false
+    if (w.resetsAt !== undefined && Date.parse(w.resetsAt) <= now) return false
+    return w.percentUsed >= hard[w.kind] - SOFT_GAP[w.kind]
+  })
+}
+
+// The run, when it is in its last usage window, not paused, and at a soft stop (or already told it is): it is about
+// to end.
+async function endingRun($: EngineInterface, hard: Record<WindowKind, number>): Promise<Run | null> {
+  const { value: run = null } = await $.state.get(RUN)
+  if (run === null || run.pause !== null || !isLastWindow(run)) return null
+  return run.isCapTold === true || (await atSoftStop($, hard)) ? run : null
+}
+
+const toldText = (run: Run) =>
+  `Frogger: this run is in its last usage window (${windowOf(run)} of ${capOf(run)}), and that usage window is ` +
+  'nearly used up. Start no new work. Tell the user where things stand: what is done and what is left. Then end ' +
+  'your turn: the run ends with it, and nothing will wake this session.'
+
+const reportText = (run: Run) =>
+  `Frogger ended the run: it has used its ${capOf(run)} usage windows. Start no new work. Tell the user where things ` +
+  `stand toward the goal (${run.goal}): what is done and what is left.`
+
+// Tools the cap's notice applies to: every one but Frogger's own, so frogger_done stays callable. (A matcher, as a
+// plugin may hook an event only once without one.)
+export const NOT_FROGGER = /^(?!mcp__frogger__)/
+
+// When the last usage window reaches its soft stop the run ends for good. The main agent is told once, on its next
+// tool call, to report and end its turn: this is that notice, or undefined. Running sub-agents are let finish.
+export async function capNotice($: EngineInterface, hard: Record<WindowKind, number>): Promise<string | undefined> {
+  const run = await endingRun($, hard)
+  if (run === null || run.isCapTold === true) return undefined
+  await $.state.set(RUN, { ...run, isCapTold: true })
+  return toldText(run)
+}
+
+// At the end of a main turn: the run ends with it when the last usage window is at its soft stop, and if the agent
+// wasn't told yet, it is asked to report. Returns the line shown beneath the turn's answer, or undefined.
+export async function capEnd($: EngineInterface, hard: Record<WindowKind, number>): Promise<string | undefined> {
+  const run = await endingRun($, hard)
+  if (run === null) return undefined
+  await $.state.set(RUN, null)
+  // Not from inside the hook: a submit waits for the session to go idle, which this turn's end is holding up.
+  if (run.isCapTold !== true) $.clock.after(0, () => void $.prompt.submit({ text: reportText(run) }))
+  return `Frogger ended the run: it has used its ${capOf(run)} usage windows.`
 }

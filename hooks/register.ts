@@ -1,6 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
-import { CAP_PROPERTIES, capFrom, capOf, isLastWindow, resumed, windowText } from './windows'
+import { CAP_PROPERTIES, NOT_FROGGER, capEnd, capFrom, capNotice, capOf, isLastWindow, resumed, windowText } from './windows'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -235,5 +235,18 @@ export const register: Register = on => {
     // made-up response already ends the turn.
     if (e.agentId === undefined) await $.turn.abort({ turnId: e.turnId }).catch(() => undefined)
     return { turnId: e.turnId, index: e.index, answer: text, toolUses: [], stopReason: 'end_turn', usage: null }
+  })
+
+  // The cap (hooks/windows.ts): the last usage window's soft stop tells the main agent to report, and its turn's end
+  // ends the run.
+  on('tool.call', { tool: NOT_FROGGER }, async ($, e, next) => {
+    const notice = e.agentId === undefined ? await capNotice($, await hardStops($)) : undefined
+    return notice === undefined ? next(e) : { deny: notice }
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const result = await next(e)
+    const ended = e.agentId === undefined ? await capEnd($, await hardStops($)) : undefined
+    return ended === undefined ? result : { ...result, text: ended }
   })
 }
