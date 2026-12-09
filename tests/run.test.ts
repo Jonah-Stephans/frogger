@@ -13,14 +13,15 @@ const iso = (ms: number) => new Date(ms).toISOString()
 
 // Stands for the engine and the model beneath the mod. `readings` is the account's usage as the last API
 // response reported it; the rest records what the mod did: requests that reached the model, turns it
-// cancelled and prompts it submitted.
-function world(on: On) {
+// cancelled and prompts it submitted. `env` is the process environment.
+function world(on: On, env: Record<string, string> = {}) {
   const w = {
     readings: [] as SessionRateLimit[],
     requests: [] as string[],
     aborted: [] as string[],
     submitted: [] as string[],
   }
+  mock.env(on, env)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__frogger__${e.name}` } }))
@@ -294,4 +295,25 @@ test('/frogger off with no run on says so and does nothing', async ($, on) => {
 
   expect(off.text).toMatch(/Frogger isn't on/)
   expect(w.submitted).toEqual([])
+})
+
+test('FROGGER_TEST_THRESHOLDS moves the hard stops, for a hand run', async ($, on) => {
+  const w = world(on, { FROGGER_TEST_THRESHOLDS: '30,1000' })
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+
+  w.readings = [
+    { kind: 'five_hour', percentUsed: 29, resetsAt: iso(NOW + HOUR) },
+    { kind: 'seven_day', percentUsed: 120, resetsAt: iso(NOW + 48 * HOUR) },
+  ]
+  await request($, 't1')
+  w.readings = [
+    { kind: 'five_hour', percentUsed: 30, resetsAt: iso(NOW + HOUR) },
+    { kind: 'seven_day', percentUsed: 120, resetsAt: iso(NOW + 48 * HOUR) },
+  ]
+  const refused = await request($, 't2')
+
+  expect(w.requests).toEqual(['t1'])
+  expect(refused.answer).toMatch(/the 5-hour window is at its stop/)
 })

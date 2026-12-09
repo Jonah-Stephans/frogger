@@ -10,6 +10,13 @@ const RUN = { plugin: 'frogger', key: 'run' } as const
 
 const HARD_STOP: Record<WindowKind, number> = { five_hour: 95, seven_day: 98 }
 
+// For a hand run: `FROGGER_TEST_THRESHOLDS=<5-hour>,<weekly>` in the session's environment replaces the hard stops.
+async function hardStops($: EngineInterface): Promise<Record<WindowKind, number>> {
+  const [fiveHour, weekly] = ((await $.env.get('FROGGER_TEST_THRESHOLDS')) ?? '').split(',').map(Number)
+  if (!Number.isFinite(fiveHour) || !Number.isFinite(weekly)) return HARD_STOP
+  return { five_hour: fiveHour, seven_day: weekly }
+}
+
 // How long after a window's reset the session wakes, so the first request lands in the new window.
 const AFTER_RESET_MS = 5 * 60_000
 
@@ -35,10 +42,11 @@ const isGuarded = (w: SessionRateLimit): w is SessionRateLimit & { kind: WindowK
 // reset: Claude Code drops it from the readings then, and a stale reading must not hold a run that is free to go.
 async function overStops($: EngineInterface, now: number) {
   const { rateLimits } = await $.session.usage()
+  const stops = await hardStops($)
   return rateLimits
     .filter(isGuarded)
     .map(w => ({ kind: w.kind, percentUsed: w.percentUsed, resetsAt: w.resetsAt ? Date.parse(w.resetsAt) : undefined }))
-    .filter(w => w.percentUsed >= HARD_STOP[w.kind] && !(w.resetsAt !== undefined && w.resetsAt <= now))
+    .filter(w => w.percentUsed >= stops[w.kind] && !(w.resetsAt !== undefined && w.resetsAt <= now))
 }
 
 // Whether the run must stop now, and until when: the pause in force, or a new one when a window is over its stop.
