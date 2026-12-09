@@ -96,3 +96,15 @@ export async function cutOff($: EngineInterface, refused?: string) {
     })
   }
 }
+
+// For the wake message: the sub-agents the hard stop cut off, with what each was doing, so the orchestrator can
+// send that work out again; empty when none was. The list is spent, and the soft stop is forgotten with the old
+// usage window.
+export async function wakeCutOffs($: EngineInterface): Promise<string> {
+  const { cutOff: cut } = await getSubagents($)
+  await setSubagents($, EMPTY)
+  if (cut.length === 0) return ''
+  const lines = cut.map(a => `- ${a.description} (${a.type}, id ${a.id})`)
+  const [these, they, their] = cut.length > 1 ? ['these sub-agents', 'they', 'their'] : ['this sub-agent', 'it', 'its']
+  return `\n\nThe stop cut off ${these} before ${they} finished, so ${their} work is not done:\n${lines.join('\n')}\nSend that work out again.`
+}

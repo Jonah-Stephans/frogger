@@ -239,3 +239,52 @@ test('a weekly hard stop met by the main agent stops the background sub-agents t
   expect(late.answer).toMatch(/Frogger paused this session/)
   expect(w.requests).toEqual([])
 })
+
+test('the wake message lists the sub-agents the hard stop cut off, with what each was doing', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($, clock)
+  w.agents = [
+    agent('a0', 'search the codebase', 'completed'),
+    agent('a1', 'review the diff'),
+    { ...agent('a2', 'run the tests'), type: 'test-runner' },
+  ]
+  const reset = NOW + HOUR
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(reset) }]
+  await request($, 't1', 'a1')
+  await request($, 't2')
+  await clock.settle()
+
+  await clock.set(reset + 5 * MINUTE)
+
+  expect(w.submitted).toHaveLength(1)
+  const wake = w.submitted[0]
+  expect(wake).toMatch(/your 5-hour usage window is open again/)
+  expect(wake).toMatch(/review the diff/)
+  expect(wake).toMatch(/run the tests \(test-runner, id a2\)/)
+  expect(wake).not.toMatch(/search the codebase/)
+  expect(wake).toMatch(/Send that work out again/)
+})
+
+test('a wake with no sub-agents cut off lists none, and a later wake does not repeat an earlier list', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($, clock)
+  w.agents = [agent('a1', 'review the diff')]
+  const reset = NOW + HOUR
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(reset) }]
+  await request($, 't1')
+  await clock.settle()
+  await clock.set(reset + 5 * MINUTE)
+
+  const later = reset + 3 * HOUR
+  w.readings = [{ kind: 'five_hour', percentUsed: 97, resetsAt: iso(later) }]
+  await request($, 't2')
+  await clock.settle()
+  await clock.set(later + 5 * MINUTE)
+
+  expect(w.submitted).toHaveLength(2)
+  expect(w.submitted[0]).toMatch(/review the diff/)
+  expect(w.submitted[1]).not.toMatch(/review the diff/)
+  expect(w.submitted[1]).not.toMatch(/sub-agent/)
+})

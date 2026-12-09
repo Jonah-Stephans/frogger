@@ -1,6 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
-import { cutOff, resetSubagents, softStop } from './subagents'
+import { cutOff, resetSubagents, softStop, wakeCutOffs } from './subagents'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -119,7 +119,7 @@ async function wake($: EngineInterface, until: number) {
   const run = await getRun($)
   if (run === null || run.pause === null || run.pause.until !== until) return
   await $.state.set(RUN, { ...run, pause: null })
-  await $.prompt.submit({ text: wakeText(run.pause, run.goal) })
+  await $.prompt.submit({ text: wakeText(run.pause, run.goal) + (await wakeCutOffs($)) })
 }
 
 // "your 5-hour usage window is", "your 5-hour and weekly usage windows are": always "usage window", since a bare
