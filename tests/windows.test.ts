@@ -121,3 +121,53 @@ test('a stop in the last usage window ends the run: no wake comes, and Frogger g
   await request($, 't4')
   expect(w.requests).toEqual(['t4'])
 })
+
+test('a run started with a cap of 2 ends at the stop in its second usage window', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  const started = await turnOn($, clock, { cap: 2 })
+  expect(started).toMatchObject({ result: expect.stringContaining('up to 2 usage windows') })
+
+  const reset = NOW + 2 * HOUR
+  await stopAt($, w, clock, NOW + HOUR, 'five_hour', reset, 't1')
+  await clock.set(reset + 5 * MINUTE)
+  expect(w.submitted.at(-1)).toMatch(/usage window 2 of 2/)
+
+  const refused = await stopAt($, w, clock, reset + HOUR, 'five_hour', reset + 6 * HOUR, 't2')
+  expect(refused.answer).toMatch(/Frogger ended the run.*2 usage windows/)
+})
+
+test('a cap above 3 is refused until the user has confirmed it, and Frogger stays off meanwhile', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+
+  const asked = await turnOn($, clock, { cap: 30 })
+  expect(asked.deny).toMatch(/30 usage windows/)
+  expect(asked.deny).toMatch(/repeat/i)
+  w.readings = [{ kind: 'five_hour', percentUsed: 99, resetsAt: iso(NOW + HOUR) }]
+  await request($, 't1')
+  expect(w.requests).toEqual(['t1'])
+
+  const started = await $.tool.call({ tool: START, goal: 'ship issue 412', cap: 8, capConfirmed: true })
+  expect(started).toMatchObject({ result: expect.stringContaining('up to 8 usage windows') })
+  const reset = NOW + 2 * HOUR
+  await stopAt($, w, clock, NOW + HOUR, 'five_hour', reset, 't2')
+  await clock.set(reset + 5 * MINUTE)
+  expect(w.submitted.at(-1)).toMatch(/usage window 2 of 8/)
+})
+
+test('a cap that is not a whole number of at least 1 is refused', async ($, on) => {
+  world(on)
+  const clock = mock.clock(on, { now: NOW })
+  for (const cap of [0, 2.5, -1, 'three']) {
+    const refused = await turnOn($, clock, { cap })
+    expect(refused.deny).toMatch(/whole number/)
+  }
+})
+
+test('without a cap the run has 3 usage windows', async ($, on) => {
+  world(on)
+  const clock = mock.clock(on, { now: NOW })
+  const started = await turnOn($, clock)
+  expect(started).toMatchObject({ result: expect.stringContaining('up to 3 usage windows') })
+})

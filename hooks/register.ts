@@ -1,6 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
-import { capOf, isLastWindow, resumed, windowText } from './windows'
+import { CAP_PROPERTIES, capFrom, capOf, isLastWindow, resumed, windowText } from './windows'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -167,10 +167,10 @@ const TOOLS = [
   {
     name: 'frogger_start',
     description:
-      'Starts a Frogger run toward a goal, once the frogger skill has made sure what "done" means. Pass the goal and what done means.',
+      'Starts a Frogger run toward a goal, once the frogger skill has made sure what "done" means. Pass the goal and what done means, and the cap if the user gave one.',
     inputSchema: {
       type: 'object',
-      properties: { goal: { type: 'string', description: 'The goal and what counts as done' } },
+      properties: { goal: { type: 'string', description: 'The goal and what counts as done' }, ...CAP_PROPERTIES },
       required: ['goal'],
     },
   },
@@ -213,8 +213,10 @@ export const register: Register = on => {
     if (goal === '') return { deny: 'frogger_start needs the goal, with what counts as done.' }
     const run = await getRun($)
     if (run !== null) return { result: `Frogger is already on, for: ${run.goal}` }
-    await $.state.set(RUN, { goal, pause: null })
-    return { result: `Frogger is on. Goal: ${goal}` }
+    const cap = capFrom({ cap: e.cap, capConfirmed: e.capConfirmed })
+    if ('deny' in cap) return cap
+    await $.state.set(RUN, { goal, pause: null, window: 1, cap: cap.cap })
+    return { result: `Frogger is on, for up to ${cap.cap} usage windows. Goal: ${goal}` }
   })
 
   on('tool.call', { tool: TOOL_DONE }, async $ => {
