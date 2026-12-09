@@ -8,10 +8,14 @@ export type Pause = { until: number; windows: WindowKind[] }
 // (FROGGER_TEST_FORCE_STOP) has happened in this run.
 export type Run = { goal: string; pause: Pause | null; isTestStopSpent?: true }
 
+// Frogger's keep-awake background task: the one running and when it started, or `null` when none runs.
+export type KeepAwake = { taskId: string; startedAt: number } | null
+
 declare module 'claude-code' {
   interface PluginState {
     frogger: {
       run: Run | null
+      keepAwake: KeepAwake
     }
   }
 }

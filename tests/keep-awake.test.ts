@@ -1,0 +1,108 @@
+import type { Engine, MockClock } from 'claude-code/testing'
+import type { On, SessionRateLimit } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
+
+const NOW = 1_800_000_000_000
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+
+const SKILL = 'frogger:frogger'
+const TYPED = { origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
+const MAC_MARKER = '/System/Library/CoreServices/SystemVersion.plist'
+
+const iso = (ms: number) => new Date(ms).toISOString()
+
+type Os = 'macos' | 'linux' | 'windows'
+
+// Stands for the engine and the machine beneath the mod. `os` is the machine; `started` the background Bash
+// commands that reached the engine (the keep-awake tasks), with the task id each got; `stopped` the task ids
+// TaskStop reached; `refuseBash` makes the engine refuse a background Bash call with that reason. `passed` holds
+// prompts that got past the mod, `requests` the model requests that reached the model.
+function world(on: On, os: Os = 'macos', env: Record<string, string> = {}) {
+  const w = {
+    readings: [] as SessionRateLimit[],
+    started: [] as { command: string; taskId: string; isBackground: boolean }[],
+    stopped: [] as string[],
+    refuseBash: undefined as string | undefined,
+    passed: [] as string[],
+    requests: [] as string[],
+    logs: [] as string[],
+    checks: [] as { command: string; decision: string }[],
+  }
+  mock.env(on, os === 'windows' ? { OS: 'Windows_NT', ...env } : env)
+  on('fs.exists', (_, e) => ({ value: os === 'macos' && e.path === MAC_MARKER }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.end', () => ({}))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__frogger__${e.name}` } }))
+  on('command.run', () => ({ text: '' }))
+  on('ui.log', (_, e) => {
+    w.logs.push(e.text)
+    return { value: undefined }
+  })
+  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: w.readings } }))
+  on('turn.abort', () => ({ value: undefined }))
+  on('prompt.submit', (_, e) => {
+    w.passed.push(e.text)
+    return { text: e.text }
+  })
+  on('turn.step', async function* (_, e) {
+    w.requests.push(e.turnId)
+    yield { kind: 'text', index: 0, text: 'working' }
+    return { turnId: e.turnId, index: e.index, answer: 'working', toolUses: [], stopReason: 'end_turn', usage: null }
+  })
+  // No settings rule allows a keep-awake command: the session's own verdict is an ask.
+  on('tool.check', () => ({ decision: 'ask' as const }))
+  on('tool.call', { tool: 'Bash' }, (_, e) => {
+    if (w.refuseBash !== undefined) return { deny: w.refuseBash }
+    const taskId = `b${w.started.length + 1}`
+    w.started.push({ command: e.command, taskId, isBackground: e.run_in_background === true })
+    return {
+      result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: e.run_in_background ? taskId : undefined },
+    }
+  })
+  on('tool.call', { tool: 'TaskStop' }, (_, e) => {
+    w.stopped.push(e.task_id ?? '')
+    return { result: { message: 'stopped', task_id: e.task_id ?? '', task_type: 'local_bash' } }
+  })
+  return w
+}
+
+async function start($: Engine) {
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+}
+
+async function turnOn($: Engine, clock: MockClock, goal = 'ship issue 412: done when its PR is open') {
+  await $.command.run({ command: SKILL, args: goal, ...TYPED })
+  await clock.settle()
+  return $.tool.call({ tool: 'mcp__frogger__frogger_start', goal })
+}
+
+test('turning Frogger on starts a keep-awake command as a background Bash task', async ($, on) => {
+  const w = world(on, 'macos')
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  expect(w.started).toEqual([])
+
+  await turnOn($, clock)
+
+  expect(w.started).toEqual([{ command: expect.stringContaining('caffeinate -i'), taskId: 'b1', isBackground: true }])
+})
+
+const COMMANDS: Record<Os, RegExp> = {
+  macos: /^exec caffeinate -i -w \$PPID$/,
+  linux: /^exec systemd-inhibit --what=idle:sleep .* tail --pid=\$PPID -f \/dev\/null$/,
+  windows: /^powershell\.exe .*SetThreadExecutionState\(\[uint32\]2147483649\)/,
+}
+
+for (const os of ['macos', 'linux', 'windows'] as const) {
+  test(`on ${os} the keep-awake command is that system's own`, async ($, on) => {
+    const w = world(on, os)
+    const clock = mock.clock(on, { now: NOW })
+    await start($)
+
+    await turnOn($, clock)
+
+    expect(w.started).toHaveLength(1)
+    expect(w.started[0]?.command).toMatch(COMMANDS[os])
+  })
+}

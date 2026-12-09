@@ -1,5 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
+import { registerKeepAwake, startKeepAwake } from './keep-awake'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -153,6 +154,8 @@ const TOOLS = [
 ]
 
 export const register: Register = on => {
+  registerKeepAwake(on)
+
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     // Each tool on its own, so one refused registration doesn't cost the other.
@@ -189,6 +192,7 @@ export const register: Register = on => {
     const run = await getRun($)
     if (run !== null) return { result: `Frogger is already on, for: ${run.goal}` }
     await $.state.set(RUN, { goal, pause: null })
+    await startKeepAwake($)
     return { result: `Frogger is on. Goal: ${goal}` }
   })
 

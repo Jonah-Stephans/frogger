@@ -1,0 +1,65 @@
+import type { EngineInterface, On } from 'claude-code'
+import type { KeepAwake } from '../types'
+
+// Keep-awake (dotfiles#100): while a run is on, the machine must not sleep, or the wake at the reset comes late.
+// The keep-awake command runs as a background task of the Bash tool, not as a process of the mod's own: the
+// Desktop app leaves a session with a running background task alone, where it would pause an idle one, end it
+// under memory pressure, or restart under it for an update.
+
+const KEEP_AWAKE = { plugin: 'frogger', key: 'keepAwake' } as const
+
+export type Os = 'macos' | 'linux' | 'windows'
+
+// Each command keeps the system from sleeping on idle and lets the display sleep. Each also ends with Claude
+// Code ($PPID: the Bash tool's shell is Claude Code's child), so a crash can't leave the machine awake for good.
+const COMMAND: Record<Os, string> = {
+  macos: 'exec caffeinate -i -w $PPID',
+  linux:
+    'exec systemd-inhibit --what=idle:sleep --who=Frogger --why="Frogger is running a session" --mode=block ' +
+    'tail --pid=$PPID -f /dev/null',
+  // SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) holds while PowerShell runs, which is as long as
+  // its parent shell does. No double quotes inside, so Git Bash passes the script to powershell.exe unchanged.
+  windows:
+    'powershell.exe -NoProfile -NonInteractive -Command "' +
+    "\\$k = Add-Type -Name Power -Namespace Frogger -PassThru -MemberDefinition ('[DllImport(' + [char]34 + " +
+    "'kernel32.dll' + [char]34 + ')] public static extern uint SetThreadExecutionState(uint f);'); " +
+    '[void]\\$k::SetThreadExecutionState([uint32]2147483649); ' +
+    "\\$p = (Get-CimInstance Win32_Process -Filter ('ProcessId=' + \\$PID)).ParentProcessId; " +
+    'while (Get-Process -Id \\$p -ErrorAction SilentlyContinue) { Start-Sleep 60 }"',
+}
+
+const DESCRIPTION = 'Keep this machine awake while Frogger runs'
+
+// Which system the session runs on. Windows names itself in the environment; macOS by a file only it has.
+async function os($: EngineInterface): Promise<Os> {
+  if ((await $.env.get('OS')) === 'Windows_NT') return 'windows'
+  return (await $.fs.exists('/System/Library/CoreServices/SystemVersion.plist')) ? 'macos' : 'linux'
+}
+
+const isKeepAwake = (command: unknown) => Object.values(COMMAND).includes(command as string)
+
+// Starts the keep-awake task through the Bash tool, in the background. Resolves to why it couldn't, or
+// undefined once it runs; it never throws, as a run goes on without it.
+export async function startKeepAwake($: EngineInterface): Promise<string | undefined> {
+  try {
+    const command = COMMAND[await os($)]
+    const call = await $.tool.call({ tool: 'Bash', command, description: DESCRIPTION, run_in_background: true })
+    const taskId = call.result?.backgroundTaskId
+    if (taskId === undefined) return call.deny ?? call.text ?? 'the Bash tool started no background task'
+    await $.state.set(KEEP_AWAKE, { taskId, startedAt: await $.clock.now() })
+    return undefined
+  } catch (error) {
+    return String(error)
+  }
+}
+
+export function registerKeepAwake(on: On) {
+  // The session's rules have no entry for Frogger's own command, and a plugin's call can't ask anyone: Frogger
+  // answers for its own keep-awake call where the session would ask. A deny (a policy, a rule) stands.
+  on('tool.check', { tool: 'Bash' }, async ($, e, next) => {
+    const verdict = await next(e)
+    if (verdict.decision !== 'ask' || next.origin.plugin !== $.plugin.name) return verdict
+    const { command } = (e.input ?? {}) as { command?: unknown }
+    return isKeepAwake(command) ? { decision: 'allow', reason: 'Frogger keeps the machine awake during a run' } : verdict
+  })
+}
