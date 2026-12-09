@@ -130,3 +130,48 @@ test('after a 5-hour stop the session wakes by itself at the reset plus 5 minute
   expect(wake).toMatch(/the 5-hour window is open again/)
   expect(wake).toContain('ship issue 412')
 })
+
+test('a weekly stop waits for the weekly reset, not the 5-hour one', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+  const fiveHourReset = NOW + 2 * HOUR
+  const weeklyReset = NOW + 3 * 24 * HOUR
+  w.readings = [
+    { kind: 'five_hour', percentUsed: 40, resetsAt: iso(fiveHourReset) },
+    { kind: 'seven_day', percentUsed: 98, resetsAt: iso(weeklyReset) },
+  ]
+  const refused = await request($, 't1')
+  expect(refused.answer).toMatch(/weekly/)
+  const before = w.submitted.length
+
+  await clock.set(fiveHourReset + 5 * MINUTE)
+  expect(w.submitted).toHaveLength(before)
+
+  await clock.set(weeklyReset + 5 * MINUTE)
+  expect(w.submitted).toHaveLength(before + 1)
+  expect(w.submitted[before]).toMatch(/the weekly window is open again/)
+})
+
+test('with both windows over their stops the wait runs to the later reset', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+  const fiveHourReset = NOW + 4 * HOUR
+  const weeklyReset = NOW + HOUR
+  w.readings = [
+    { kind: 'five_hour', percentUsed: 97, resetsAt: iso(fiveHourReset) },
+    { kind: 'seven_day', percentUsed: 99, resetsAt: iso(weeklyReset) },
+  ]
+  await request($, 't1')
+  const before = w.submitted.length
+
+  await clock.set(weeklyReset + 5 * MINUTE)
+  expect(w.submitted).toHaveLength(before)
+
+  await clock.set(fiveHourReset + 5 * MINUTE)
+  expect(w.submitted).toHaveLength(before + 1)
+  expect(w.submitted[before]).toMatch(/the 5-hour and weekly windows are open again/)
+})
