@@ -1,8 +1,8 @@
-import type { EngineInterface, Timer } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
 import type { Pause, Run } from '../types'
-import { os, stopKeepAwake, type Os } from './keep-awake'
-import { getRun, keepRun } from './run'
-import { resetSubagents, wakeCutOffs } from './subagents'
+import { os, type Os } from './keep-awake'
+import { cancelRunTimer, endRun, getRun, keepRun, runTimer, setRunTimer } from './run'
+import { wakeCutOffs } from './subagents'
 import { windowText } from './windows'
 
 // A dead battery never ends a run in the middle of a write (dotfiles#101). While a run is on, Frogger reads the
@@ -120,22 +120,15 @@ export async function holdForBattery($: EngineInterface, run: Run): Promise<bool
   return true
 }
 
-let checkTimer: Timer | undefined
-
 // Reads the battery now and then every few minutes, for as long as a run is on. At a run's start, and at a
-// session's start (a reload drops the timer) while a run is on.
+// session's start (a reload drops the timer) while a run is on. The run's end (hooks/run.ts) stops it.
 export function startBatteryCheck($: EngineInterface) {
-  stopBatteryCheck()
-  checkTimer = $.clock.after(0, () => void check($))
-}
-
-export function stopBatteryCheck() {
-  checkTimer?.cancel()
-  checkTimer = undefined
+  cancelRunTimer('battery')
+  setRunTimer('battery', $.clock.after(0, () => void check($)))
 }
 
 async function check($: EngineInterface) {
-  checkTimer = undefined
+  setRunTimer('battery', undefined)
   let wait = CHECK_MS
   try {
     if ((await getRun($)) === null) return
@@ -154,7 +147,7 @@ async function check($: EngineInterface) {
   } catch (error) {
     $.ui.log(`frogger: the battery check failed: ${String(error)}`)
   }
-  if (checkTimer === undefined) checkTimer = $.clock.after(wait, () => void check($))
+  if (runTimer('battery') === undefined) setRunTimer('battery', $.clock.after(wait, () => void check($)))
 }
 
 // Plugged in (or the battery can't be read any more): the run goes on in the usage window it was in.
@@ -164,10 +157,8 @@ async function resume($: EngineInterface, run: Run) {
   await $.prompt.submit({ text: pluggedInText(next) + (await wakeCutOffs($)) })
 }
 
-// 24 hours unplugged: the run ends, as `/frogger off` ends it. A battery pause arms no usage wake to cancel.
+// 24 hours unplugged: the run ends, as `/frogger off` ends it.
 async function endUnplugged($: EngineInterface) {
-  await keepRun($, null)
-  await resetSubagents($)
-  await stopKeepAwake($)
+  await endRun($)
   $.ui.log(UNPLUGGED_END_TEXT)
 }

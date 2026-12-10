@@ -1,14 +1,14 @@
 import type { Chunk, EngineInterface, Register, SessionRateLimit, Timer, TurnStepInput, TurnStepResult } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
 import { accountReadings } from './account'
-import { getRun, isRunOn, keepRun, takeBackRun } from './run'
+import { cancelRunTimer, endRun, getRun, isRunOn, keepRun, setRunTimer, takeBackRun } from './run'
 import { letThrough, paused, sameWindowPausedText, woken } from './same-window'
 import { startRefusal, TOOL_GUARD_FAILED_TEXT, UNCHECKED_PAUSED_TEXT, uncheckedPause, uncheckedWakeText } from './fail-closed'
 import { CAP_PROPERTIES, capEnd, capFrom, capNotice, capOf, endsRun, isLastWindow, nextWindow, usageWindows, windowText } from './windows'
 import { cutOff, isAnyWorking, overSoftStops, resetSubagents, softStop, wakeCutOffs } from './subagents'
 import { registerKeepAwake, restartKeepAwake, startKeepAwake, stopKeepAwake } from './keep-awake'
 import { registerBand } from './band'
-import { BATTERY_PAUSED_TEXT, BATTERY_TOOL_DENY, holdForBattery, isInForce, startBatteryCheck, stopBatteryCheck } from './battery'
+import { BATTERY_PAUSED_TEXT, BATTERY_TOOL_DENY, holdForBattery, isInForce, startBatteryCheck } from './battery'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -123,9 +123,7 @@ async function turnEnded($: EngineInterface): Promise<string | undefined> {
     await pauseAtSoftStop($)
     return undefined
   }
-  const ended = await capEnd($)
-  if (ended !== undefined) await stopKeepAwake($).catch(() => undefined)
-  return ended
+  return capEnd($)
 }
 
 async function startPause($: EngineInterface, run: Run, pause: Pause, now: number): Promise<Stop> {
@@ -140,42 +138,25 @@ async function startPause($: EngineInterface, run: Run, pause: Pause, now: numbe
   return kept
 }
 
-// The wake timer. A module reload drops it; the pause in session state outlives the reload.
-let wakeTimer: Timer | undefined
-
-function cancelWake() {
-  wakeTimer?.cancel()
-  wakeTimer = undefined
-}
-
 // Wakes the session at `until`, judged by the wall clock: each check waits at most CHECK_MS.
 function armWake($: EngineInterface, until: number, now: number) {
-  cancelWake()
+  cancelRunTimer('wake')
   const check = async () => {
     const at = await $.clock.now()
     if (at < until) {
-      wakeTimer = $.clock.after(Math.min(until - at, CHECK_MS), () => void check())
+      setRunTimer('wake', $.clock.after(Math.min(until - at, CHECK_MS), () => void check()))
       return
     }
-    wakeTimer = undefined
+    setRunTimer('wake', undefined)
     await wake($, until)
   }
-  wakeTimer = $.clock.after(Math.max(0, Math.min(until - now, CHECK_MS)), () => void check())
+  setRunTimer('wake', $.clock.after(Math.max(0, Math.min(until - now, CHECK_MS)), () => void check()))
 }
 
 // A battery pause has no wake of its own: the battery check lifts it or ends the run.
 async function rearmWake($: EngineInterface) {
   const run = await takeBackRun($)
   if (run?.pause && run.pause.cause !== 'battery') armWake($, run.pause.until, await $.clock.now())
-}
-
-// Ends the run, its wait and keep-awake included.
-async function endRun($: EngineInterface) {
-  cancelWake()
-  stopBatteryCheck()
-  await keepRun($, null)
-  await resetSubagents($)
-  await stopKeepAwake($)
 }
 
 async function wake($: EngineInterface, until: number) {

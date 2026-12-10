@@ -310,3 +310,20 @@ test('after a restart mid battery pause, the 24 hours still end the run, with no
   expect(w.submitted).toEqual([])
   expect(w.logs.join('\n')).toMatch(/Frogger ended the run: this machine stayed unplugged/)
 })
+
+test('a run that ends at its cap reads the battery no more', async ($, on) => {
+  const w = world(on)
+  const clock = w.clock
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__frogger__frogger_start', goal: 'ship issue 412', cap: 1 })
+  await clock.advance(MINUTE)
+  w.readings = [{ kind: 'five_hour', percentUsed: 91, resetsAt: iso(NOW + HOUR) }]
+
+  const shown = await $.turn.complete({ turnId: 't1', answer: 'done for now', durationMs: 1, isAborted: false, reason: 'answer' })
+  const reads = w.batteryReads.length
+  await clock.advance(HOUR)
+
+  expect(shown.text).toMatch(/Frogger ended the run/)
+  expect(reads).toBeGreaterThan(0)
+  expect(w.batteryReads).toHaveLength(reads)
+})

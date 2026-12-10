@@ -1,7 +1,7 @@
 import type { EngineInterface, ToolCallInput } from 'claude-code'
 import type { Pause, Run } from '../types'
-import { getRun, keepRun } from './run'
-import { isAnyWorking, noteSoftStop, overSoftStops, resetSubagents, type SoftStopAnswer } from './subagents'
+import { endRun, getRun, keepRun } from './run'
+import { isAnyWorking, noteSoftStop, overSoftStops, type SoftStopAnswer } from './subagents'
 
 // A run's usage windows (dotfiles#98). The run starts in usage window 1; each pause for the 5-hour or weekly limit
 // followed by a resume moves it to the next, a weekly wait counting as one. It may use `cap` of them, 3 unless the
@@ -94,8 +94,7 @@ export async function capEnd($: EngineInterface): Promise<string | undefined> {
   if (run === null || run.pause !== null || !isLastWindow(run)) return undefined
   if (run.isCapTold !== true && (await overSoftStops($)).length === 0) return undefined
   if (await isAnyWorking($)) return undefined
-  await keepRun($, null)
-  await resetSubagents($)
+  await endRun($)
   // Not from inside the hook: a submit waits for the session to go idle, which this turn's end is holding up.
   if (run.isCapTold !== true) $.clock.after(0, () => void $.prompt.submit({ text: reportText(run) }))
   return `Frogger ended the run: it has used its ${usageWindows(capOf(run))}.`

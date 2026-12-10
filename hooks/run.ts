@@ -1,5 +1,7 @@
-import type { EngineInterface } from 'claude-code'
+import type { EngineInterface, Timer } from 'claude-code'
 import type { Run } from '../types'
+import { stopKeepAwake } from './keep-awake'
+import { resetSubagents } from './subagents'
 
 // The run (types/index.d.ts): read here and written only through `keepRun`.
 //
@@ -58,3 +60,29 @@ export async function takeBackRun($: EngineInterface): Promise<Run | null> {
 
 const isRun = (value: unknown): value is Run =>
   typeof value === 'object' && value !== null && typeof (value as Run).goal === 'string' && 'pause' in value
+
+// The run's timers: the wake (hooks/register.ts) and the battery check (hooks/battery.ts). They live here so that the
+// run's one end cancels both. A module reload drops them; the run in state outlives it.
+type RunTimer = 'wake' | 'battery'
+const timers: Partial<Record<RunTimer, Timer>> = {}
+
+export const runTimer = (name: RunTimer) => timers[name]
+
+export function setRunTimer(name: RunTimer, timer: Timer | undefined) {
+  timers[name] = timer
+}
+
+export function cancelRunTimer(name: RunTimer) {
+  timers[name]?.cancel()
+  timers[name] = undefined
+}
+
+// Ends the run, however it ends (frogger_done, /frogger off, the cap, 24 hours unplugged): its wake and battery check
+// cancelled, the run cleared from state and store, the sub-agent notes forgotten and keep-awake stopped.
+export async function endRun($: EngineInterface) {
+  cancelRunTimer('wake')
+  cancelRunTimer('battery')
+  await keepRun($, null)
+  await resetSubagents($)
+  await stopKeepAwake($)
+}
