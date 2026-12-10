@@ -91,7 +91,15 @@ FROGGER_TEST_FORCE_STOP=60 claude --model haiku '/frogger create frogger-check.t
 While paused, `pmset -g assertions | grep caffeinate` shows `PreventUserIdleSystemSleep` held by `caffeinate`.
 After step 4 it's gone.
 
-Result: not run yet.
+Result: done 2026-12-09 on 1.0.0 as installed (not `--plugin-dir`), in a Herdr terminal with
+`FROGGER_TEST_THRESHOLDS=95,1000 FROGGER_TEST_FORCE_STOP=60`: `frogger_start`, the forced stop (turn cancelled, no
+model call), the wake exactly 6 minutes later ("…open again, and the run is in usage window 2 of 3"), then
+`frogger_done`; no Frogger caffeinate left afterwards. The transcript did show "frogger: its tool.check hook was
+skipped…" when keep-awake started, in this install read from a folder marketplace; whether a GitHub install shows
+it too is still to see.
+
+A clean install of 1.0.0 from GitHub (throwaway HOME, `claude plugin install frogger --marketplace
+Jonah-Stephans/frogger`) installed 1.0.0 and answered `/frogger off` with no model call.
 
 ## Linux
 
