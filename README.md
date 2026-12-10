@@ -127,9 +127,11 @@ claude plugin test .
 ```
 
 `validate` also type-checks the module and tests. It can print `error TS` lines and still say it passed, so read
-its output. Checks by hand on each system, and the switches they use, are in [docs/checks.md](docs/checks.md); why
-Frogger is built the way it is, in [docs/decisions.md](docs/decisions.md). Jonah's dotfiles clone this repo to `~/frogger` and register it as a local marketplace, so a session
+its output. Jonah's dotfiles clone this repo to `~/frogger` and register it as a local marketplace, so a session
 reads it from that folder: edit, then `/reload-plugins`.
+
+Checks by hand on each system, and the switches they use, are in [docs/checks.md](docs/checks.md). Decisions that
+aren't obvious from the code are in [docs/decisions.md](docs/decisions.md).
 
 ## License
 
