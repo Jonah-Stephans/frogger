@@ -36,6 +36,22 @@ test('an error reading usage counts as over the hard stop, and Frogger looks aga
   expect(response.answer).toBe('working')
 })
 
+test("usage that can't be read as the main turn ends pauses the session, so a wake comes 10 minutes later", async ($, on) => {
+  const w = world(on)
+  w.readings = SUBSCRIPTION
+  await startSession($)
+  await turnOn($, 'ship issue 412')
+
+  w.usageBroken = true
+  await $.turn.complete({ turnId: 't1', answer: 'stopping here', durationMs: 1, isAborted: false, reason: 'answer' })
+  w.usageBroken = false
+  await w.clock.set(NOW + 10 * MINUTE - 1)
+  expect(w.submitted).toEqual([])
+  await w.clock.set(NOW + 10 * MINUTE)
+
+  expect(w.submitted).toEqual([expect.stringMatching(/check your usage again.*ship issue 412/)])
+})
+
 test('a window dropped from the readings after its reset counts as reset', async ($, on) => {
   const w = world(on)
   w.readings = SUBSCRIPTION

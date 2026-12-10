@@ -289,6 +289,23 @@ test('a turn the user interrupts at the last usage window\'s soft stop leaves th
   expect(shown.text).toMatch(/Frogger ended the run/)
 })
 
+test("usage that can't be read as a turn ends in the last usage window pauses the session rather than ending the run, and a wake comes", async ($, on) => {
+  const w = world(on)
+  const clock = w.clock
+  await turnOn($, clock, { cap: 1 })
+
+  w.usageBroken = true
+  const shown = await turnEnds($, 't1')
+  await clock.settle()
+  w.usageBroken = false
+  await clock.set(NOW + 10 * MINUTE)
+
+  expect(shown.text).toBe('done for now')
+  expect(w.submitted).toEqual([expect.stringMatching(/check your usage again/)])
+  w.readings = [{ kind: 'five_hour', percentUsed: 92, resetsAt: iso(NOW + HOUR) }]
+  expect((await turnEnds($, 't2')).text).toMatch(/Frogger ended the run: it has used its 1 usage window/)
+})
+
 test('in the last usage window a new sub-agent is refused, and the run ends only once the running ones are done', async ($, on) => {
   const w = world(on)
   const clock = w.clock

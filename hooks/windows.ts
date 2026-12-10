@@ -91,11 +91,11 @@ export async function capNotice($: EngineInterface, e: ToolCallInput): Promise<s
 
 // At the end of a main turn in the last usage window: once it is at its soft stop and no sub-agent is running, the
 // run ends, and if the agent wasn't told yet it is asked to report. Returns the line shown beneath the turn's answer,
-// or undefined.
+// or undefined. Throws when the usage can't be read.
 export async function capEnd($: EngineInterface): Promise<string | undefined> {
   const { value: run = null } = await $.state.get(RUN)
   if (run === null || run.pause !== null || !isLastWindow(run)) return undefined
-  if (run.isCapTold !== true && (await atSoftStop($)) !== true) return undefined
+  if (run.isCapTold !== true && (await overSoftStops($)).length === 0) return undefined
   if (await isAnyWorking($)) return undefined
   await keepRun($, null)
   await resetSubagents($)

@@ -135,6 +135,20 @@ async function pauseAtSoftStop($: EngineInterface) {
   await startPause($, run, { until: Math.max(...over.map(wakeAt)), windows: over.map(w => w.kind) }, now)
 }
 
+// At the end of a main turn: the line shown beneath its answer when the run ended there, or undefined. Throws when the
+// usage can't be read.
+async function turnEnded($: EngineInterface, isAborted: boolean): Promise<string | undefined> {
+  const run = await getRun($)
+  if (run === null) return undefined
+  if (!isLastWindow(run)) {
+    await pauseAtSoftStop($)
+    return undefined
+  }
+  const ended = isAborted ? undefined : await capEnd($)
+  if (ended !== undefined) await stopKeepAwake($).catch(() => undefined)
+  return ended
+}
+
 async function startPause($: EngineInterface, run: Run, pause: Pause, now: number): Promise<Stop> {
   const after = paused(run, pause)
   const kept = after.pause ?? pause
@@ -330,19 +344,17 @@ export const register: Register = on => {
   })
 
   // In the last usage window the soft stop ends the run (hooks/windows.ts), but not on a turn the user interrupted:
-  // they may want to talk, and the next turn that ends by itself ends it. Before that, it pauses.
+  // they may want to talk, and the next turn that ends by itself ends it. Before that, it pauses. Usage that can't be
+  // read (or a check that throws) pauses the session as for usage Frogger couldn't check, so a wake still comes.
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     if (e.agentId !== undefined) return result
-    const run = await getRun($)
-    if (run === null || !isLastWindow(run)) {
-      await pauseAtSoftStop($).catch(error => $.ui.log(`frogger: ${String(error)}`))
-      return result
-    }
-    const ended = e.isAborted ? undefined : await capEnd($).catch(error => void $.ui.log(`frogger: ${String(error)}`))
-    if (ended === undefined) return result
-    await stopKeepAwake($).catch(() => undefined)
-    return { ...result, text: ended }
+    const ended = await turnEnded($, e.isAborted).catch(async error => {
+      $.ui.log(`frogger: ${String(error)}`)
+      await pauseForFailedGuard($)
+      return undefined
+    })
+    return ended === undefined ? result : { ...result, text: ended }
   })
 
   on('turn.step', async function* ($, e, next) {
