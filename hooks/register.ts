@@ -137,14 +137,14 @@ async function pauseAtSoftStop($: EngineInterface) {
 
 // At the end of a main turn: the line shown beneath its answer when the run ended there, or undefined. Throws when the
 // usage can't be read.
-async function turnEnded($: EngineInterface, isAborted: boolean): Promise<string | undefined> {
+async function turnEnded($: EngineInterface): Promise<string | undefined> {
   const run = await getRun($)
   if (run === null) return undefined
   if (!isLastWindow(run)) {
     await pauseAtSoftStop($)
     return undefined
   }
-  const ended = isAborted ? undefined : await capEnd($)
+  const ended = await capEnd($)
   if (ended !== undefined) await stopKeepAwake($).catch(() => undefined)
   return ended
 }
@@ -343,13 +343,14 @@ export const register: Register = on => {
     return { result: 'Frogger is off: the run is over.' }
   })
 
-  // In the last usage window the soft stop ends the run (hooks/windows.ts), but not on a turn the user interrupted:
-  // they may want to talk, and the next turn that ends by itself ends it. Before that, it pauses. Usage that can't be
-  // read (or a check that throws) pauses the session as for usage Frogger couldn't check, so a wake still comes.
+  // At the end of a main turn the soft stop pauses the session, or in the last usage window ends the run
+  // (hooks/windows.ts). Not on a turn the user interrupted: they are there and may want to talk, and the next turn
+  // that ends by itself does it. Usage that can't be read (or a check that throws) pauses the session as for usage
+  // Frogger couldn't check, so a wake still comes.
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
-    if (e.agentId !== undefined) return result
-    const ended = await turnEnded($, e.isAborted).catch(async error => {
+    if (e.agentId !== undefined || e.isAborted) return result
+    const ended = await turnEnded($).catch(async error => {
       $.ui.log(`frogger: ${String(error)}`)
       await pauseForFailedGuard($)
       return undefined

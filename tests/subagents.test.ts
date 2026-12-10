@@ -312,3 +312,16 @@ test('a main turn that ends below the soft stop does not pause the session', asy
 
   expect(next.answer).toBe('working')
 })
+
+test('a main turn the user interrupts at the soft stop does not pause the session: the user is there', async ($, on) => {
+  const w = world(on)
+  const clock = w.clock
+  await start($, clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 91, resetsAt: iso(NOW + HOUR) }]
+
+  await $.turn.complete({ turnId: 't1', answer: 'half', durationMs: 1000, isAborted: true, reason: 'aborted' })
+  const typed = await request($, 't2')
+
+  expect(typed.answer).toBe('working')
+  expect(w.requesters).toEqual(['main'])
+})
