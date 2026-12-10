@@ -7,6 +7,7 @@ import { startRefusal, TOOL_GUARD_FAILED_TEXT, UNCHECKED_PAUSED_TEXT, uncheckedP
 import { CAP_PROPERTIES, capEnd, capFrom, capNotice, capOf, endsRun, isLastWindow, nextWindow, usageWindows, windowText } from './windows'
 import { cutOff, isAnyWorking, overSoftStops, resetSubagents, softStop, wakeCutOffs } from './subagents'
 import { registerKeepAwake, restartKeepAwake, startKeepAwake, stopKeepAwake } from './keep-awake'
+import { BATTERY_PAUSED_TEXT, BATTERY_TOOL_DENY, startBatteryCheck, stopBatteryCheck } from './battery'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -176,6 +177,7 @@ async function rearmWake($: EngineInterface) {
 // Ends the run, its wait and keep-awake included.
 async function endRun($: EngineInterface) {
   cancelWake()
+  stopBatteryCheck()
   await keepRun($, null)
   await resetSubagents($)
   await stopKeepAwake($)
@@ -203,6 +205,7 @@ function windowsName(kinds: WindowKind[]) {
 
 function pausedText(pause: Pause) {
   if (pause.cause === 'unchecked') return UNCHECKED_PAUSED_TEXT
+  if (pause.cause === 'battery') return BATTERY_PAUSED_TEXT
   if (pause.isSameWindow === true) return sameWindowPausedText(pause)
   const [stop, reopens] = pause.windows.length > 1 ? ['their stops', 'they reopen'] : ['its stop', 'it reopens']
   return (
@@ -295,6 +298,7 @@ export const register: Register = on => {
       const deny = isLastWindow(run) ? await capNotice($, e) : await softStop($, e)
       return deny === undefined ? next(e) : { deny }
     }
+    if (run.pause.cause === 'battery') return { deny: BATTERY_TOOL_DENY }
     return { deny: 'Frogger has paused this session until the usage window reopens, and wakes it by itself then.' }
   }).catch(async ($, e, next) => (next.called || !(await isRunOn($)) ? next(e) : { deny: TOOL_GUARD_FAILED_TEXT }))
 
@@ -310,6 +314,7 @@ export const register: Register = on => {
     await keepRun($, { goal, pause: null, window: 1, cap: cap.cap })
     await resetSubagents($)
     const warning = await startKeepAwake($)
+    startBatteryCheck($)
     const isOn = `Frogger is on, for up to ${usageWindows(cap.cap)}. Goal: ${goal}`
     return { result: warning === undefined ? isOn : `${isOn}\n\nTell the user: ${warning}` }
   })

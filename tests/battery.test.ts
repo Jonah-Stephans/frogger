@@ -1,0 +1,124 @@
+import type { Engine, MockClock } from 'claude-code/testing'
+import type { On, SessionRateLimit } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
+
+// Frogger 8 (dotfiles#101): a dead battery never ends a run in the middle of a write.
+
+const NOW = 1_800_000_000_000
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+
+const SKILL = 'frogger:frogger'
+const TYPED = { origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
+const MAC_MARKER = '/System/Library/CoreServices/SystemVersion.plist'
+
+const iso = (ms: number) => new Date(ms).toISOString()
+
+type Os = 'macos' | 'linux' | 'windows'
+
+// What each system's battery command prints. macOS: `pmset -g batt` (the plugged-in one as this Mac printed it,
+// 2026-12-09).
+const MAC = {
+  low: "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=7340131)\t8%; discharging; 0:21 remaining present: true\n",
+  half: "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=7340131)\t52%; discharging; 3:10 remaining present: true\n",
+  lowCharging: "Now drawing from 'AC Power'\n -InternalBattery-0 (id=7340131)\t8%; charging; 2:05 remaining present: true\n",
+  pluggedIn: "Now drawing from 'AC Power'\n -InternalBattery-0 (id=7340131)\t71%; charging; 0:59 remaining present: true\n",
+}
+
+// Stands for the engine and the machine beneath the mod. `os` is the machine; `battery` what its battery command
+// prints (or `{ fails }`: the command can't run), `batteryReads` the commands the mod ran. `requests` are the
+// model requests that reached the model, `aborted` the turns the mod cancelled, `submitted` the prompts it sent,
+// `started`/`stopped` the keep-awake tasks.
+function world(on: On, os: Os = 'macos') {
+  const w = {
+    readings: [
+      { kind: 'five_hour', percentUsed: 10, resetsAt: iso(NOW + 4 * HOUR) },
+      { kind: 'seven_day', percentUsed: 10, resetsAt: iso(NOW + 100 * HOUR) },
+    ] as SessionRateLimit[],
+    battery: MAC.pluggedIn as string | { fails: string },
+    batteryReads: [] as string[][],
+    requests: [] as string[],
+    aborted: [] as string[],
+    submitted: [] as string[],
+    started: [] as string[],
+    stopped: [] as string[],
+    logs: [] as string[],
+  }
+  mock.env(on, os === 'windows' ? { OS: 'Windows_NT' } : {})
+  on('fs.exists', (_, e) => ({ value: os === 'macos' && e.path === MAC_MARKER }))
+  mock.store(on)
+  on('session.id', () => ({ value: 's1' }))
+  on('process.run', (_, e) => {
+    w.batteryReads.push([...e.argv])
+    if (typeof w.battery !== 'string') return { deny: w.battery.fails }
+    return { value: { exitCode: 0, stdout: w.battery, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('agent.list', () => ({ value: [] }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__frogger__${e.name}` } }))
+  on('command.run', () => ({ text: '' }))
+  on('ui.log', (_, e) => {
+    w.logs.push(e.text)
+    return { value: undefined }
+  })
+  on('session.usage', () => ({ value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: w.readings } }))
+  on('turn.abort', (_, e) => {
+    w.aborted.push(e.turnId)
+    return { value: undefined }
+  })
+  on('prompt.submit', (_, e) => {
+    w.submitted.push(e.text)
+    return { text: e.text }
+  })
+  on('turn.step', async function* (_, e) {
+    w.requests.push(e.turnId)
+    yield { kind: 'text', index: 0, text: 'working' }
+    return { turnId: e.turnId, index: e.index, answer: 'working', toolUses: [], stopReason: 'end_turn', usage: null }
+  })
+  on('tool.check', (_, e) => ({ decision: e.tool === 'Bash' ? ('ask' as const) : ('allow' as const) }))
+  on('tool.call', { tool: 'Bash' }, (_, e) => {
+    const taskId = `b${w.started.length + 1}`
+    w.started.push(taskId)
+    return { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: e.run_in_background ? taskId : undefined } }
+  })
+  on('tool.call', { tool: 'TaskStop' }, (_, e) => {
+    w.stopped.push(e.task_id ?? '')
+    return { result: { message: 'stopped', task_id: e.task_id ?? '', task_type: 'local_bash' } }
+  })
+  on('tool.call', () => ({ result: 'ran' }))
+  return w
+}
+
+async function request($: Engine, turnId: string, agentId?: string) {
+  const stream = $.turn.step({ turnId, index: 0, model: 'claude-opus-5-5', messageCount: 1, ...(agentId ? { agentId } : {}) })
+  for (;;) {
+    const item = await stream.next()
+    if (item.done) return item.value
+  }
+}
+
+async function turnOn($: Engine, clock: MockClock) {
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: SKILL, args: 'ship issue 412', ...TYPED })
+  await clock.settle()
+  await $.tool.call({ tool: 'mcp__frogger__frogger_start', goal: 'ship issue 412: done when its PR is open' })
+  await clock.settle()
+}
+
+test('on battery below 10%, Frogger pauses as at the hard stop: requests refused, the turn cancelled', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+
+  w.battery = MAC.low
+  await clock.advance(5 * MINUTE)
+  const refused = await request($, 't1')
+  const tool = await $.tool.call({ tool: 'Read', file_path: '/x' })
+
+  expect(refused.answer).toMatch(/battery/)
+  expect(refused.answer).toMatch(/plugged in/)
+  expect(w.requests).toEqual([])
+  expect(w.aborted).toEqual(['t1'])
+  expect(tool.deny).toMatch(/plugged in/)
+})

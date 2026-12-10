@@ -31,7 +31,7 @@ const COMMAND: Record<Os, string> = {
 const DESCRIPTION = 'Keep this machine awake while Frogger runs'
 
 // Which system the session runs on. Windows names itself in the environment; macOS by a file only it has.
-async function os($: EngineInterface): Promise<Os> {
+export async function os($: EngineInterface): Promise<Os> {
   if ((await $.env.get('OS')) === 'Windows_NT') return 'windows'
   return (await $.fs.exists('/System/Library/CoreServices/SystemVersion.plist')) ? 'macos' : 'linux'
 }

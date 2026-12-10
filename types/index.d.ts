@@ -3,10 +3,11 @@ export type WindowKind = 'five_hour' | 'seven_day'
 
 // A pause: the windows over their stops and when the session wakes, in `$.clock.now()` milliseconds. `cause`
 // 'unchecked': Frogger couldn't check the usage (unreadable, or a guard threw), so no window is named and it
-// looks again soon.
+// looks again soon; 'battery': the machine is on battery below 10% (hooks/battery.ts), so no window is named and
+// `until` is when the run ends if it is still unplugged.
 // `isSameWindow`: the pause came on the first reply after a wake (another session had used the new window), so
 // the run is still in the usage window it was in.
-export type Pause = { until: number; windows: WindowKind[]; cause?: 'unchecked'; isSameWindow?: true }
+export type Pause = { until: number; windows: WindowKind[]; cause?: 'unchecked' | 'battery'; isSameWindow?: true }
 
 // A Frogger run, kept per session; `null` while Frogger is off. `isTestStopSpent`: the hand run's forced stop
 // (FROGGER_TEST_FORCE_STOP) has happened in this run. `sinceWake`: requests let through since the last wake, kept
