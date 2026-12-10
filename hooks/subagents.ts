@@ -1,6 +1,7 @@
-import type { EngineInterface, SessionRateLimit, ToolCallInput } from 'claude-code'
+import type { EngineInterface, ToolCallInput } from 'claude-code'
 import type { Subagents, WindowKind } from '../types'
-import { accountReadings } from './account'
+import { readStop, UNREADABLE } from './stops'
+import { windowsAre } from './wording'
 
 // The soft stop (dotfiles#97): near a limit Frogger stops new work at a clean point between sub-agents. New
 // sub-agents are refused, the ones running keep going, and a main agent with none running is told once.
@@ -30,33 +31,6 @@ async function working($: EngineInterface) {
   return (await $.agent.list()).filter(a => WORKING.has(a.status))
 }
 
-const SOFT_STOP: Record<WindowKind, number> = { five_hour: 90, seven_day: 95 }
-
-const WINDOW_NAME: Record<WindowKind, string> = { five_hour: '5-hour', seven_day: 'weekly' }
-
-const isGuarded = (w: SessionRateLimit): w is SessionRateLimit & { kind: WindowKind } => w.kind in SOFT_STOP
-
-// For a hand run: `FROGGER_TEST_SOFT_THRESHOLDS=<5-hour>,<weekly>` in the session's environment replaces the soft stops.
-async function softStops($: EngineInterface): Promise<Record<WindowKind, number>> {
-  const [fiveHour = NaN, weekly = NaN] = ((await $.env.get('FROGGER_TEST_SOFT_THRESHOLDS')) ?? '').split(',').map(Number)
-  if (!Number.isFinite(fiveHour) || !Number.isFinite(weekly)) return SOFT_STOP
-  return { five_hour: fiveHour, seven_day: weekly }
-}
-
-// The windows at or past their soft stop now, with when each resets. A reading whose reset has passed counts as
-// reset, as at the hard stop.
-export async function overSoftStops($: EngineInterface): Promise<{ kind: WindowKind; resetsAt?: number }[]> {
-  const now = await $.clock.now()
-  const rateLimits = await accountReadings($)
-  if (rateLimits === null) throw new Error("Frogger couldn't read the usage")
-  const stops = await softStops($)
-  return rateLimits
-    .filter(isGuarded)
-    .map(w => ({ kind: w.kind, percentUsed: w.percentUsed, resetsAt: w.resetsAt ? Date.parse(w.resetsAt) : undefined }))
-    .filter(w => w.percentUsed >= stops[w.kind] && !(w.resetsAt !== undefined && w.resetsAt <= now))
-    .map(({ kind, resetsAt }) => ({ kind, resetsAt }))
-}
-
 // Notes whether a usage window is at its soft stop, as the last tool call found it: the band says "wrapping up"
 // while it is. Forgotten with the usage window (`wakeCutOffs`) and at the run's start and end.
 export async function noteSoftStop($: EngineInterface, isAt: boolean) {
@@ -69,12 +43,10 @@ export async function isAnyWorking($: EngineInterface) {
   return (await working($)).length > 0
 }
 
-function softStopText(kinds: WindowKind[] | 'unreadable') {
-  const names = kinds === 'unreadable' ? '' : kinds.map(k => WINDOW_NAME[k]).join(' and ')
+// The soft-stop message; with no `kinds`, for usage Frogger couldn't read.
+function softStopText(kinds?: WindowKind[]) {
   const why =
-    kinds === 'unreadable'
-      ? "Frogger can't read your usage right now"
-      : `Frogger: your ${names} usage ${kinds.length > 1 ? 'windows are' : 'window is'} nearly used up`
+    kinds === undefined ? "Frogger can't read your usage right now" : `Frogger: ${windowsAre(kinds)} nearly used up`
   return (
     `${why}, so stop at a clean point. Start no new work and launch no new ` +
     'sub-agents. Let the sub-agents already running finish, then end your turn. Frogger pauses the session and ' +
@@ -91,12 +63,10 @@ export type SoftStopAnswer = { deny: string } | { tell: string } | undefined
 // message, only when no sub-agent is running (an orchestrator hears it when it next launches one), so the agent
 // finishes its current step. Sub-agents' calls and Frogger's own tools always run.
 export async function softStop($: EngineInterface, e: ToolCallInput): Promise<SoftStopAnswer> {
-  const over = await overSoftStops($).then(
-    ws => ws.map(w => w.kind),
-    () => 'unreadable' as const,
-  )
+  const reading = await readStop($, 'soft').catch(() => UNREADABLE)
   // Unread usage counts as over for a launch, the one call the soft stop must hold; the hard stop guards the rest.
-  if (over === 'unreadable') return e.tool === 'Agent' ? { deny: softStopText(over) } : undefined
+  if (!reading.isReadable) return e.tool === 'Agent' ? { deny: softStopText() } : undefined
+  const over = reading.over.map(w => w.kind)
   await noteSoftStop($, over.length > 0)
   const { isSoftStopTold } = await getSubagents($)
   if (over.length === 0) {

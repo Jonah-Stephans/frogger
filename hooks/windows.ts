@@ -1,7 +1,8 @@
 import type { EngineInterface, ToolCallInput } from 'claude-code'
 import type { Pause, Run } from '../types'
 import { endRun, getRun, keepRun } from './run'
-import { isAnyWorking, noteSoftStop, overSoftStops, type SoftStopAnswer } from './subagents'
+import { isAnyWorking, noteSoftStop, type SoftStopAnswer } from './subagents'
+import { overStop, readStop, UNREADABLE } from './stops'
 
 // A run's usage windows (dotfiles#98). The run starts in usage window 1; each pause for the 5-hour or weekly limit
 // followed by a resume moves it to the next, a weekly wait counting as one. It may use `cap` of them, 3 unless the
@@ -52,14 +53,6 @@ export function capFrom(input: { cap?: unknown; capConfirmed?: unknown }): { cap
   return { cap }
 }
 
-// Whether a usage window is at its soft stop now ('unreadable' when usage can't be read).
-async function atSoftStop($: EngineInterface): Promise<boolean | 'unreadable'> {
-  return overSoftStops($).then(
-    over => over.length > 0,
-    () => 'unreadable' as const,
-  )
-}
-
 const capText = (run: Run) =>
   `Frogger: this run is in its last usage window (${windowOf(run)} of ${capOf(run)}), and that usage window is ` +
   'nearly used up. Start no new work and launch no new sub-agents. Let the sub-agents already running finish, then ' +
@@ -77,10 +70,12 @@ const reportText = (run: Run) =>
 export async function capNotice($: EngineInterface, e: ToolCallInput): Promise<SoftStopAnswer> {
   const run = await getRun($)
   if (run === null) return undefined
-  const isSoft = await atSoftStop($)
-  if (isSoft !== 'unreadable') await noteSoftStop($, isSoft)
-  if (e.tool === 'Agent') return isSoft === false ? undefined : { deny: capText(run) }
-  if (isSoft !== true || e.agentId !== undefined || e.tool.startsWith('mcp__frogger__')) return undefined
+  const reading = await readStop($, 'soft').catch(() => UNREADABLE)
+  const isSoft = reading.isReadable && reading.over.length > 0
+  if (reading.isReadable) await noteSoftStop($, isSoft)
+  // Unread usage counts as at the soft stop for a launch.
+  if (e.tool === 'Agent') return reading.isReadable && !isSoft ? undefined : { deny: capText(run) }
+  if (!isSoft || e.agentId !== undefined || e.tool.startsWith('mcp__frogger__')) return undefined
   if (run.isCapTold === true || (await isAnyWorking($))) return undefined
   await keepRun($, { ...run, isCapTold: true })
   return { tell: capText(run) }
@@ -92,7 +87,7 @@ export async function capNotice($: EngineInterface, e: ToolCallInput): Promise<S
 export async function capEnd($: EngineInterface): Promise<string | undefined> {
   const run = await getRun($)
   if (run === null || run.pause !== null || !isLastWindow(run)) return undefined
-  if (run.isCapTold !== true && (await overSoftStops($)).length === 0) return undefined
+  if (run.isCapTold !== true && (await overStop($, 'soft')).length === 0) return undefined
   if (await isAnyWorking($)) return undefined
   await endRun($)
   // Not from inside the hook: a submit waits for the session to go idle, which this turn's end is holding up.

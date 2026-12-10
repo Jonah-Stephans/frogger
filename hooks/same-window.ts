@@ -1,4 +1,5 @@
-import type { Pause, Run, WindowKind } from '../types'
+import type { Pause, Run } from '../types'
+import { windowsAre } from './wording'
 
 // A wake into a usage window another session already used (dotfiles#99). At the wake the readings are still the
 // old window's, whose reset has passed, so the first request goes out; its reply brings the new window's numbers,
@@ -29,15 +30,12 @@ export function paused(run: Run, pause: Pause): Run {
   return { ...rest, pause: sinceWake === undefined ? pause : { ...pause, isSameWindow: true } }
 }
 
-const WINDOW_NAME: Record<WindowKind, string> = { five_hour: '5-hour', seven_day: 'weekly' }
-
 // "your 5-hour usage window was already at its stop when it reopened": always "usage window", never bare "window".
 export function sameWindowPausedText(pause: Pause) {
-  const names = pause.windows.map(k => WINDOW_NAME[k]).join(' and ')
   const many = pause.windows.length > 1
   const reached = many
-    ? `your ${names} usage windows were already at their stops when they reopened`
-    : `your ${names} usage window was already at its stop when it reopened`
+    ? `${windowsAre(pause.windows, true)} already at their stops when they reopened`
+    : `${windowsAre(pause.windows, true)} already at its stop when it reopened`
   return (
     `Frogger paused this session again: ${reached}, so another session used ${many ? 'them' : 'it'}. This counts ` +
     `as the same usage window. Frogger wakes the session by itself once ${many ? 'they reopen' : 'it reopens'}. ` +

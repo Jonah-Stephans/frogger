@@ -1,11 +1,12 @@
-import type { Chunk, EngineInterface, Register, SessionRateLimit, Timer, TurnStepInput, TurnStepResult } from 'claude-code'
-import type { Pause, Run, WindowKind } from '../types'
-import { accountReadings } from './account'
+import type { Chunk, EngineInterface, Register, TurnStepInput, TurnStepResult } from 'claude-code'
+import type { Pause, Run } from '../types'
 import { cancelRunTimer, endRun, getRun, isRunOn, keepRun, setRunTimer, takeBackRun } from './run'
 import { letThrough, paused, sameWindowPausedText, woken } from './same-window'
 import { startRefusal, TOOL_GUARD_FAILED_TEXT, UNCHECKED_PAUSED_TEXT, uncheckedPause, uncheckedWakeText } from './fail-closed'
 import { CAP_PROPERTIES, capEnd, capFrom, capNotice, capOf, endsRun, isLastWindow, nextWindow, usageWindows, windowText } from './windows'
-import { cutOff, isAnyWorking, overSoftStops, resetSubagents, softStop, wakeCutOffs } from './subagents'
+import { cutOff, isAnyWorking, resetSubagents, softStop, wakeCutOffs } from './subagents'
+import { overStop, readStop, type Over } from './stops'
+import { windowsAre, windowsName } from './wording'
 import { registerKeepAwake, restartKeepAwake, startKeepAwake, stopKeepAwake } from './keep-awake'
 import { registerBand } from './band'
 import { BATTERY_PAUSED_TEXT, BATTERY_TOOL_DENY, holdForBattery, isInForce, startBatteryCheck } from './battery'
@@ -14,15 +15,6 @@ import { BATTERY_PAUSED_TEXT, BATTERY_TOOL_DENY, holdForBattery, isInForce, star
 // request first checks the account's usage; at the hard stop the request is refused without calling the
 // model, the main turn is cancelled, and the session waits for the window to reopen. While Frogger is off
 // every hook passes its event on untouched.
-
-const HARD_STOP: Record<WindowKind, number> = { five_hour: 95, seven_day: 98 }
-
-// For a hand run: `FROGGER_TEST_THRESHOLDS=<5-hour>,<weekly>` in the session's environment replaces the hard stops.
-async function hardStops($: EngineInterface): Promise<Record<WindowKind, number>> {
-  const [fiveHour = NaN, weekly = NaN] = ((await $.env.get('FROGGER_TEST_THRESHOLDS')) ?? '').split(',').map(Number)
-  if (!Number.isFinite(fiveHour) || !Number.isFinite(weekly)) return HARD_STOP
-  return { five_hour: fiveHour, seven_day: weekly }
-}
 
 // For a hand run: `FROGGER_TEST_FORCE_STOP=<seconds>` stops the first request of a run, once, as a 5-hour stop
 // whose reset is that many seconds off; after the wake the real readings decide.
@@ -40,8 +32,6 @@ const UNKNOWN_RESET_MS = 60 * 60_000
 // The wake timer checks the clock at least this often, so time the machine spends asleep doesn't stretch the wait.
 const CHECK_MS = 60_000
 
-const WINDOW_NAME: Record<WindowKind, string> = { five_hour: '5-hour', seven_day: 'weekly' }
-
 const TOOL_START = 'mcp__frogger__frogger_start'
 const TOOL_DONE = 'mcp__frogger__frogger_done'
 
@@ -56,21 +46,6 @@ async function pauseForFailedGuard($: EngineInterface): Promise<Pause | null> {
   } catch {
     return null
   }
-}
-
-const isGuarded = (w: SessionRateLimit): w is SessionRateLimit & { kind: WindowKind } => w.kind in HARD_STOP
-
-// The windows over their hard stop now, with when each resets, or null when the usage couldn't be read. A window
-// whose reset time has passed counts as reset: Claude Code drops it from the readings then, and a stale reading
-// must not hold a run that is free to go.
-async function overStops($: EngineInterface, now: number) {
-  const rateLimits = await accountReadings($)
-  if (rateLimits === null) return null
-  const stops = await hardStops($)
-  return rateLimits
-    .filter(isGuarded)
-    .map(w => ({ kind: w.kind, percentUsed: w.percentUsed, resetsAt: w.resetsAt ? Date.parse(w.resetsAt) : undefined }))
-    .filter(w => w.percentUsed >= stops[w.kind] && !(w.resetsAt !== undefined && w.resetsAt <= now))
 }
 
 // A stop: the pause in force, or the run's end when the stop came in its last usage window (`ended`, the run as it
@@ -90,15 +65,21 @@ async function verdict($: EngineInterface): Promise<Stop | null> {
       return startPause($, { ...run, isTestStopSpent: true }, { until, windows: ['five_hour'] }, now)
     }
   }
-  const over = await overStops($, now)
-  if (over === null) return startPause($, run, uncheckedPause(now), now)
-  if (over.length === 0) {
+  const reading = await readStop($, 'hard')
+  if (!reading.isReadable) return startPause($, run, uncheckedPause(now), now)
+  if (reading.over.length === 0) {
     // A pause that ran out with its wake lost (a reload) is over now: the run moves on as at a wake.
     const after = letThrough(run.pause === null ? run : { ...run, window: nextWindow(run) })
     if (run.pause !== null || run.sinceWake !== after.sinceWake) await keepRun($, after)
     return null
   }
-  const wakeAt = (w: (typeof over)[number]) => (w.resetsAt !== undefined ? w.resetsAt + AFTER_RESET_MS : now + UNKNOWN_RESET_MS)
+  return pauseUntilReopen($, run, reading.over, now)
+}
+
+// Pauses the run until the usage windows over a stop reopen: the latest reset plus AFTER_RESET_MS (a window that
+// reports no reset is looked at again after UNKNOWN_RESET_MS).
+function pauseUntilReopen($: EngineInterface, run: Run, over: Over[], now: number): Promise<Stop> {
+  const wakeAt = (w: Over) => (w.resetsAt !== undefined ? w.resetsAt + AFTER_RESET_MS : now + UNKNOWN_RESET_MS)
   return startPause($, run, { until: Math.max(...over.map(wakeAt)), windows: over.map(w => w.kind) }, now)
 }
 
@@ -108,10 +89,9 @@ async function pauseAtSoftStop($: EngineInterface) {
   const run = await getRun($)
   const now = await $.clock.now()
   if (run === null || isInForce(run.pause, now)) return
-  const over = await overSoftStops($)
+  const over = await overStop($, 'soft')
   if (over.length === 0 || (await isAnyWorking($))) return
-  const wakeAt = (w: (typeof over)[number]) => (w.resetsAt !== undefined ? w.resetsAt + AFTER_RESET_MS : now + UNKNOWN_RESET_MS)
-  await startPause($, run, { until: Math.max(...over.map(wakeAt)), windows: over.map(w => w.kind) }, now)
+  await pauseUntilReopen($, run, over, now)
 }
 
 // At the end of a main turn: the line shown beneath its answer when the run ended there, or undefined. Throws when the
@@ -168,25 +148,13 @@ async function wake($: EngineInterface, until: number) {
   await $.prompt.submit({ text: wakeText(run.pause, next) + (await wakeCutOffs($)) })
 }
 
-// "your 5-hour usage window is", "your 5-hour and weekly usage windows are": always "usage window", since a bare
-// "window" reads as a window on screen.
-function windowsText(kinds: WindowKind[]) {
-  return `${windowsName(kinds)} ${kinds.length > 1 ? 'are' : 'is'}`
-}
-
-// "your 5-hour usage window", "your 5-hour and weekly usage windows"
-function windowsName(kinds: WindowKind[]) {
-  const names = kinds.map(k => WINDOW_NAME[k]).join(' and ')
-  return `your ${names} usage window${kinds.length > 1 ? 's' : ''}`
-}
-
 function pausedText(pause: Pause) {
   if (pause.cause === 'unchecked') return UNCHECKED_PAUSED_TEXT
   if (pause.cause === 'battery') return BATTERY_PAUSED_TEXT
   if (pause.isSameWindow === true) return sameWindowPausedText(pause)
   const [stop, reopens] = pause.windows.length > 1 ? ['their stops', 'they reopen'] : ['its stop', 'it reopens']
   return (
-    `Frogger paused this session: ${windowsText(pause.windows)} at ${stop}. Frogger wakes the session by itself ` +
+    `Frogger paused this session: ${windowsAre(pause.windows)} at ${stop}. Frogger wakes the session by itself ` +
     `once ${reopens}. Type /frogger off to carry on now.`
   )
 }
@@ -203,7 +171,7 @@ function endedText(stop: Pause, run: Run) {
 const wakeText = (pause: Pause, run: Run) =>
   pause.cause === 'unchecked'
     ? uncheckedWakeText(run.goal)
-    : `Frogger woke this session: ${windowsText(pause.windows)} open again, and the run is in ${windowText(run)}. ` +
+    : `Frogger woke this session: ${windowsAre(pause.windows)} open again, and the run is in ${windowText(run)}. ` +
       `Carry on toward the goal: ${run.goal}`
 
 const TOOLS = [
