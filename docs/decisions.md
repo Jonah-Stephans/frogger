@@ -29,3 +29,18 @@ Frogger can't avoid it without losing the allow. A user-tier hook can't run abov
 them for every session, and running the command outside the Bash tool loses the background task that keeps the
 Desktop app from pausing or ending the session. Per the mod reference, the line reaches the transcript only while
 the session hot-reloads the plugin folder; for an installed plugin it goes to the debug log alone.
+
+## A closed session keeps its run for 6 hours
+
+Closing a session (or quitting the app, or the Desktop app restarting to update) doesn't end the run: Frogger keeps
+it in `$.store` and takes it back when the session starts again (`hooks/run.ts`). A run nobody comes back to for
+long shouldn't spring to life days later, though, so the run is taken back only within 6 hours of the later of:
+
+- the planned wake of its pause, so a weekly wait days away keeps its run until 6 hours past that wake;
+- the last time it was saved, which for a session that closed is the close itself (saved at `session.end`). This is
+  what counts for a run that was working, and for a battery pause, whose `until` is the run's end, not a wake.
+
+A session that comes back later finds the run ended, through the same end as `/frogger off`: no wake, no prompt,
+and its saved copy deleted, with one line in the transcript saying why. Every session start also deletes other
+sessions' saved runs past the same limit, so the store doesn't fill with runs nobody resumes. A copy saved by a
+Frogger older than this rule has no save time and counts from its planned wake alone; with no pause, it is ended.

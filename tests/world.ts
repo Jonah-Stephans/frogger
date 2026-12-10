@@ -94,6 +94,8 @@ export function world(on: On, options: WorldOptions = {}) {
       w.isStateForgotten = true
     },
     clock: undefined as unknown as MockClock,
+    // The keys of what Frogger keeps on disk across sessions ($.store), for checks that it cleans up after itself.
+    stored: () => [...store.keys()],
   }
 
   // mock.clock answers `$.clock`; its `clock.now` answer is wrapped so a test can make it fail.
@@ -114,6 +116,7 @@ export function world(on: On, options: WorldOptions = {}) {
     store.set(e.key, JSON.parse(JSON.stringify(e.value)))
     return { value: undefined }
   })
+  on('store.keys', () => ({ value: [...store.keys()] }))
   on('store.delete', (_, e) => {
     store.delete(e.key)
     return { value: undefined }

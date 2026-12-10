@@ -1,6 +1,6 @@
 import type { Chunk, EngineInterface, Register, TurnStepInput, TurnStepResult } from 'claude-code'
 import type { Pause, Run } from '../types'
-import { cancelRunTimer, endRun, getRun, isRunOn, keepRun, setRunTimer, takeBackRun } from './run'
+import { cancelRunTimer, endRun, getRun, isRunOn, keepRun, keepRunAtClose, setRunTimer, takeBackRun } from './run'
 import { letThrough, paused, sameWindowPausedText, woken } from './same-window'
 import { startRefusal, TOOL_GUARD_FAILED_TEXT, UNCHECKED_PAUSED_TEXT, uncheckedPause, uncheckedWakeText } from './fail-closed'
 import { CAP_PROPERTIES, capEnd, capFrom, capNotice, capOf, endsRun, isLastWindow, nextWindow, usageWindows, windowText } from './windows'
@@ -216,9 +216,11 @@ export const register: Register = on => {
     return result
   })
 
-  // Closing the session ends the run's keep-awake; the run itself is kept for a resume.
+  // Closing the session ends the run's keep-awake; the run itself is kept for a resume within 6 hours of the later of
+  // its planned wake and this close (hooks/run.ts).
   on('session.end', async ($, e, next) => {
     await stopKeepAwake($).catch(() => undefined)
+    await keepRunAtClose($).catch(error => $.ui.log(`frogger: the run was not saved at the close: ${String(error)}`))
     return next(e)
   })
 

@@ -1,7 +1,7 @@
 import type { Engine } from 'claude-code/testing'
 import type { SessionRateLimit } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import { HOUR, iso, MINUTE, NOW, request, startSession, world } from './world'
+import { HOUR, iso, MINUTE, NOW, request, startSession, world, type World } from './world'
 
 // Frogger 6 (dotfiles#99): a gap or a crash never turns into overage, and a reload or a restart keeps the wait.
 
@@ -298,4 +298,106 @@ test("a run another session saved doesn't start Frogger in this one", async ($, 
 
   expect(w.submitted).toEqual([])
   expect(response.answer).toBe('working')
+})
+
+// Closing a session keeps its run for a resume, but only for 6 hours past the later of the pause's planned wake and
+// the session's close.
+
+const close = ($: Engine, sessionId = 's1') =>
+  $.session.end({ reason: 'prompt_input_exit', sessionId, resume: { id: sessionId } })
+
+// The run pauses until the 5-hour usage window reopens (its wake at `reset` + 5 minutes), and the session closes.
+async function pausedAndClosed($: Engine, w: World, reset: number) {
+  w.readings = SUBSCRIPTION
+  await startSession($)
+  await turnOn($, 'ship issue 412')
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(reset) }]
+  await request($, 't1')
+  await close($)
+  w.forgetState()
+}
+
+test('a paused session reopened within 6 hours of its planned wake takes the run back and wakes', async ($, on) => {
+  const w = world(on)
+  const reset = NOW + 2 * HOUR
+  await pausedAndClosed($, w, reset)
+
+  await w.clock.set(reset + 5 * MINUTE + 5 * HOUR)
+  w.readings = [{ kind: 'five_hour', percentUsed: 3, resetsAt: iso(reset + 5 * HOUR) }]
+  await startSession($)
+  await w.clock.settle()
+
+  expect(w.submitted).toEqual([expect.stringMatching(/your 5-hour usage window is open again.*ship issue 412/)])
+})
+
+test('a paused session reopened more than 6 hours after its planned wake ends the run: no wake, nothing kept', async ($, on) => {
+  const w = world(on)
+  const reset = NOW + 2 * HOUR
+  await pausedAndClosed($, w, reset)
+
+  await w.clock.set(reset + 5 * MINUTE + 6 * HOUR + MINUTE)
+  await startSession($)
+  await w.clock.settle()
+  w.readings = [{ kind: 'five_hour', percentUsed: 99, resetsAt: iso(reset + 10 * HOUR) }]
+  const response = await request($, 't2')
+
+  expect(w.submitted).toEqual([])
+  expect(response.answer).toBe('working')
+  expect(w.stored().filter(k => k.includes('s1'))).toEqual([])
+  w.forgetState()
+  await startSession($)
+  expect((await request($, 't3')).answer).toBe('working')
+})
+
+test('a working run counts its 6 hours from when the session closed', async ($, on) => {
+  const w = world(on)
+  w.readings = SUBSCRIPTION
+  await startSession($)
+  await turnOn($, 'ship issue 412')
+  await w.clock.set(NOW + 5 * HOUR)
+  await close($)
+  w.forgetState()
+
+  await w.clock.set(NOW + 10 * HOUR)
+  await startSession($)
+  w.readings = [{ kind: 'five_hour', percentUsed: 99, resetsAt: iso(NOW + 12 * HOUR) }]
+
+  expect((await request($, 't1')).answer).toMatch(/Frogger paused this session/)
+})
+
+test('a working run closed and reopened 7 hours later is ended', async ($, on) => {
+  const w = world(on)
+  w.readings = SUBSCRIPTION
+  await startSession($)
+  await turnOn($, 'ship issue 412')
+  await close($)
+  w.forgetState()
+
+  await w.clock.set(NOW + 7 * HOUR)
+  await startSession($)
+  await w.clock.settle()
+  w.readings = [{ kind: 'five_hour', percentUsed: 99, resetsAt: iso(NOW + 9 * HOUR) }]
+
+  expect((await request($, 't1')).answer).toBe('working')
+  expect(w.submitted).toEqual([])
+})
+
+test("a session that starts clears another session's saved run once it is past the 6 hours", async ($, on) => {
+  const w = world(on)
+  w.sessionId = 'other'
+  w.readings = SUBSCRIPTION
+  await startSession($)
+  await turnOn($, 'not ours')
+  await close($, 'other')
+
+  w.forgetState()
+  w.sessionId = 's1'
+  await w.clock.set(NOW + 5 * HOUR)
+  await startSession($)
+  expect(w.stored().filter(k => k.includes('other'))).toHaveLength(1)
+
+  w.forgetState()
+  await w.clock.set(NOW + 7 * HOUR)
+  await startSession($)
+  expect(w.stored().filter(k => k.includes('other'))).toEqual([])
 })

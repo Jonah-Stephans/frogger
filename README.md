@@ -116,8 +116,10 @@ ends. A machine with no battery, or one Frogger can't read, counts as plugged in
   machine wakes up.
 - **Headless runs and cloud sessions.** `claude -p` and cloud sessions aren't targets. The plugin may load there,
   but nothing is promised.
-- **Quitting the Desktop app.** The wait stops with it. The session picks the wait back up the next time you open
-  it.
+- **Closing the session or quitting the app.** The wait stops with it. Reopen the session within 6 hours of when it
+  would have woken (or, for a run that was working, of when you closed it) and Frogger picks the run back up. Later
+  than that, the run is over: Frogger ends it when the session opens, with no wake. A long weekly wait is
+  unaffected, since the 6 hours count from its planned wake.
 
 ## Developing
 
