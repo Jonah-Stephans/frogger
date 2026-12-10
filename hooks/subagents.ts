@@ -38,6 +38,12 @@ export async function noteSoftStop($: EngineInterface, isAt: boolean) {
   if ((subagents.isAtSoftStop === true) !== isAt) await setSubagents($, { isAtSoftStop: isAt })
 }
 
+// Whether the run is wrapping up: the last tool call found a usage window at its soft stop. The band reads it while
+// drawing, so it redraws when this changes.
+export async function isWrappingUp($: EngineInterface) {
+  return (await getSubagents($)).isAtSoftStop === true
+}
+
 // Whether any sub-agent is still working.
 export async function isAnyWorking($: EngineInterface) {
   return (await working($)).length > 0

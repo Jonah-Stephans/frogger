@@ -1,15 +1,14 @@
 import type { On } from 'claude-code'
 import type { CantKeepAwake, Run } from '../types'
 import { isInForce } from './battery'
+import { cantKeepAwake } from './keep-awake'
 import { getRun } from './run'
+import { isWrappingUp } from './subagents'
 import { capOf, nextWindow, windowText } from './windows'
 
 // The band (dotfiles#102, its form decided in docs/band.md): while a run is on, a label at the right of the prompt
 // footer, after the engine's own mode labels ("focus", "memory paused"), says what Frogger is doing. It takes no rows
 // and needs no other mod. Words only: "Frogger" green and bold, the rest dim.
-
-const SUBAGENTS = { plugin: 'frogger', key: 'subagents' } as const
-const CANT_KEEP_AWAKE = { plugin: 'frogger', key: 'cantKeepAwake' } as const
 
 // How the keep-awake warning names the machine.
 const MACHINE = { macos: 'this Mac', linux: 'this computer', windows: 'this computer' } as const
@@ -53,8 +52,8 @@ export function registerBand(on: On) {
     const engine = await next(e)
     if (run === null) return engine
     const now = await $.clock.now()
-    const { value: subagents = null } = await $.state.get(SUBAGENTS)
-    const { value: cant = null } = await $.state.get(CANT_KEEP_AWAKE)
+    const isAtSoftStop = await isWrappingUp($)
+    const cant = await cantKeepAwake($)
     const { Box, Text } = $.ui.resolve(e)
     // The engine's labels stay in the tree even when there are none, so what another mod draws there isn't hidden.
     return (
@@ -64,7 +63,7 @@ export function registerBand(on: On) {
         <Text color="success" bold>
           Frogger
         </Text>
-        <Text dimColor>{words(run, now, subagents?.isAtSoftStop === true)}</Text>
+        <Text dimColor>{words(run, now, isAtSoftStop)}</Text>
         {cant === null ? null : <Text color="warning">{warningText(cant)}</Text>}
       </Box>
     )

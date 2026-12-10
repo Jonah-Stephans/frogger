@@ -1,5 +1,5 @@
 import type { EngineInterface, On } from 'claude-code'
-import type { KeepAwake } from '../types'
+import type { CantKeepAwake, KeepAwake } from '../types'
 
 // Keep-awake (dotfiles#100): while a run is on, the machine must not sleep, or the wake at the reset comes late.
 // The keep-awake command runs as a background task of the Bash tool, not as a process of the mod's own: the
@@ -55,6 +55,13 @@ export async function startKeepAwake($: EngineInterface): Promise<string | undef
   if (reason === undefined) return undefined
   $.ui.log(warning(reason))
   return warning(reason)
+}
+
+// Whether Frogger can't keep the machine awake during this run, with the system it runs on; null when it can (or no
+// run is on). The band reads it while drawing, so it redraws when this changes.
+export async function cantKeepAwake($: EngineInterface): Promise<CantKeepAwake> {
+  const { value = null } = await $.state.get(CANT_KEEP_AWAKE)
+  return value
 }
 
 // Notes whether the machine can't be kept awake, for the band's warning; writes only a change, so a session with
