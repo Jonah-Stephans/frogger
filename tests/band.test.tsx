@@ -100,6 +100,38 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
+  test(`paused at a usage limit, the footer says until when, and which usage window comes next (${surface})`, async ($, on) => {
+    const w = world(on)
+    const clock = mock.clock(on, { now: NOW })
+    await turnOn($, clock)
+    w.readings = [
+      { kind: 'five_hour', percentUsed: 96, resetsAt: iso(new Date(2027, 0, 15, 15, 35).getTime()) },
+      { kind: 'seven_day', percentUsed: 10, resetsAt: iso(NOW + 100 * HOUR) },
+    ]
+    await request($, 't1')
+
+    const ui = await $.ui.mount(footer(surface))
+    // The wake comes 5 minutes after the reset, in the user's own time format (en-US here: "3:40 PM").
+    expect(await label(ui)).toMatch(/^Frogger paused until (3:40 PM|15:40), then usage window 2 of 3$/)
+    await ui.unmount()
+  })
+
+  test(`a wait into another day names the day (${surface})`, async ($, on) => {
+    const w = world(on)
+    const clock = mock.clock(on, { now: NOW })
+    await turnOn($, clock)
+    // NOW is Friday 15 January 2027; the weekly usage window reopens on Monday.
+    w.readings = [
+      { kind: 'five_hour', percentUsed: 10, resetsAt: iso(NOW + 4 * HOUR) },
+      { kind: 'seven_day', percentUsed: 99, resetsAt: iso(new Date(2027, 0, 18, 15, 35).getTime()) },
+    ]
+    await request($, 't1')
+
+    const ui = await $.ui.mount(footer(surface))
+    expect(await label(ui)).toMatch(/^Frogger paused until Mon (3:40 PM|15:40), then usage window 2 of 3$/)
+    await ui.unmount()
+  })
+
   test(`with Frogger off, the footer shows only the engine's labels (${surface})`, async ($, on) => {
     world(on)
     mock.clock(on, { now: NOW })
