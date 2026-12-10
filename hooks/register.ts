@@ -1,7 +1,7 @@
-import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
+import type { Chunk, EngineInterface, Register, SessionRateLimit, Timer, TurnStepInput, TurnStepResult } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
 import { letThrough, paused, sameWindowPausedText, woken } from './same-window'
-import { readUsage, startRefusal, UNREADABLE_PAUSED_TEXT, unreadablePause, unreadableWakeText } from './fail-closed'
+import { readUsage, startRefusal, TOOL_GUARD_FAILED_TEXT, UNCHECKED_PAUSED_TEXT, uncheckedPause, uncheckedWakeText } from './fail-closed'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -42,7 +42,34 @@ const TOOL_DONE = 'mcp__frogger__frogger_done'
 
 async function getRun($: EngineInterface): Promise<Run | null> {
   const { value = null } = await $.state.get(RUN)
+  isKnownOn = value !== null
   return value
+}
+
+// Whether a run was on at the last read of the run state. A guard's `.catch` falls back on it when the state
+// itself can't be read; until a read says a run is on, a failed guard lets the call go, so it never blocks a
+// session with Frogger off.
+let isKnownOn = false
+
+async function isRunOn($: EngineInterface) {
+  try {
+    return (await getRun($)) !== null
+  } catch {
+    return isKnownOn
+  }
+}
+
+// The pause a guard that threw refuses under: the one in force, or a new one as for usage it couldn't check.
+async function pauseForFailedGuard($: EngineInterface): Promise<Pause | null> {
+  try {
+    const run = await getRun($)
+    if (run === null) return null
+    const now = await $.clock.now()
+    if (run.pause !== null && now < run.pause.until) return run.pause
+    return await startPause($, run, uncheckedPause(now), now)
+  } catch {
+    return null
+  }
 }
 
 const isGuarded = (w: SessionRateLimit): w is SessionRateLimit & { kind: WindowKind } => w.kind in HARD_STOP
@@ -74,7 +101,7 @@ async function verdict($: EngineInterface): Promise<Pause | null> {
     }
   }
   const over = await overStops($, now)
-  if (over === null) return startPause($, run, unreadablePause(now), now)
+  if (over === null) return startPause($, run, uncheckedPause(now), now)
   if (over.length === 0) {
     const after = letThrough(run)
     if (run.pause !== null || run.sinceWake !== after.sinceWake) await $.state.set(RUN, after)
@@ -135,7 +162,7 @@ function windowsText(kinds: WindowKind[]) {
 }
 
 function pausedText(pause: Pause) {
-  if (pause.cause === 'unreadable') return UNREADABLE_PAUSED_TEXT
+  if (pause.cause === 'unchecked') return UNCHECKED_PAUSED_TEXT
   if (pause.isSameWindow === true) return sameWindowPausedText(pause)
   const [stop, reopens] = pause.windows.length > 1 ? ['their stops', 'they reopen'] : ['its stop', 'it reopens']
   return (
@@ -145,7 +172,7 @@ function pausedText(pause: Pause) {
 }
 
 const wakeText = (pause: Pause, goal: string) =>
-  pause.cause === 'unreadable' ? unreadableWakeText(goal) : `Frogger woke this session: ${windowsText(pause.windows)} open again. Carry on toward the goal: ${goal}`
+  pause.cause === 'unchecked' ? uncheckedWakeText(goal) : `Frogger woke this session: ${windowsText(pause.windows)} open again. Carry on toward the goal: ${goal}`
 
 const TOOLS = [
   {
@@ -190,7 +217,7 @@ export const register: Register = on => {
     const run = await getRun($)
     if (run === null || run.pause === null || (await $.clock.now()) >= run.pause.until) return next(e)
     return { deny: 'Frogger has paused this session until the usage window reopens, and wakes it by itself then.' }
-  })
+  }).catch(async ($, e, next) => (next.called || !(await isRunOn($)) ? next(e) : { deny: TOOL_GUARD_FAILED_TEXT }))
 
   on('tool.call', { tool: TOOL_START }, async ($, e) => {
     const goal = typeof e.goal === 'string' ? e.goal.trim() : ''
@@ -212,12 +239,21 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     const pause = await verdict($)
     if (pause === null) return yield* next(e)
-    const text = pausedText(pause)
-    yield { kind: 'text', index: 0, text }
-    yield { kind: 'stop', stopReason: 'end_turn', usage: null }
-    // Past the yields a throw would hand the rest of the stream to the model, so a failed cancel is let go: the
-    // made-up response already ends the turn.
-    if (e.agentId === undefined) await $.turn.abort({ turnId: e.turnId }).catch(() => undefined)
-    return { turnId: e.turnId, index: e.index, answer: text, toolUses: [], stopReason: 'end_turn', usage: null }
+    return yield* refuse($, e, pausedText(pause))
+  }).catch(async function* ($, e, next) {
+    // The guard threw: with a run on, the request is refused rather than sent.
+    if (next.called || !(await isRunOn($))) return yield* next(e)
+    const pause = await pauseForFailedGuard($)
+    return yield* refuse($, e, pause === null ? UNCHECKED_PAUSED_TEXT : pausedText(pause))
   })
+}
+
+// Answers a model request without calling the model, and cancels the main turn.
+async function* refuse($: EngineInterface, e: TurnStepInput, text: string): AsyncGenerator<Chunk<'turn.step'>, TurnStepResult> {
+  yield { kind: 'text', index: 0, text }
+  yield { kind: 'stop', stopReason: 'end_turn', usage: null }
+  // Past the yields a throw would hand the rest of the stream to the model, so a failed cancel is let go: the
+  // made-up response already ends the turn.
+  if (e.agentId === undefined) await $.turn.abort({ turnId: e.turnId }).catch(() => undefined)
+  return { turnId: e.turnId, index: e.index, answer: text, toolUses: [], stopReason: 'end_turn', usage: null }
 }

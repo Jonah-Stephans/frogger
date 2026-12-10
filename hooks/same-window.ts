@@ -6,12 +6,12 @@ import type { Pause, Run, WindowKind } from '../types'
 // no window to work in, so the run is still in the usage window it was in. A run counts `sinceWake`, the requests
 // let through since a wake, only until the first reply's numbers are in.
 //
-// A pause for unreadable usage is no usage window's: it neither starts nor ends that watch.
+// A pause for usage Frogger couldn't check is no usage window's: it neither starts nor ends that watch.
 
 // The run as the wake leaves it.
 export function woken(run: Run): Run {
   const { pause } = run
-  if (pause?.cause === 'unreadable') return { ...run, pause: null }
+  if (pause?.cause === 'unchecked') return { ...run, pause: null }
   return { ...run, pause: null, sinceWake: 0 }
 }
 
@@ -24,7 +24,7 @@ export function letThrough(run: Run): Run {
 
 // The run as a new pause leaves it.
 export function paused(run: Run, pause: Pause): Run {
-  if (pause.cause === 'unreadable') return { ...run, pause }
+  if (pause.cause === 'unchecked') return { ...run, pause }
   const { sinceWake, ...rest } = run
   return { ...rest, pause: sinceWake === undefined ? pause : { ...pause, isSameWindow: true } }
 }

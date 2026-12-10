@@ -120,7 +120,7 @@ test('an error reading usage counts as over the hard stop, and Frogger looks aga
 
   expect(w.requests).toEqual([])
   expect(w.aborted).toEqual(['t1'])
-  expect(refused.answer).toMatch(/couldn't read your usage/)
+  expect(refused.answer).toMatch(/couldn't check your usage/)
 
   w.usageBroken = false
   await w.clock.set(NOW + 10 * MINUTE - 1)
@@ -238,4 +238,54 @@ test('after a wake that gets work done, the next stop is a new usage window', as
 
   expect(refused.answer).toMatch(/Frogger paused this session: your 5-hour usage window is at its stop/)
   expect(refused.answer).not.toMatch(/same usage window/)
+})
+
+test('a model-request guard that throws refuses the request, and Frogger looks again 10 minutes later', async ($, on) => {
+  const w = world(on)
+  w.readings = SUBSCRIPTION
+  await start($)
+  await turnOn($)
+
+  w.envBroken = true
+  const refused = await request($, 't1')
+
+  expect(w.requests).toEqual([])
+  expect(w.aborted).toEqual(['t1'])
+  expect(refused.answer).toMatch(/Frogger paused this session/)
+
+  w.envBroken = false
+  await w.clock.set(NOW + 10 * MINUTE)
+  expect(w.submitted).toHaveLength(1)
+  expect((await request($, 't2')).answer).toBe('working')
+})
+
+test('a tool-call guard that throws while paused refuses the call', async ($, on) => {
+  const w = world(on)
+  w.readings = SUBSCRIPTION
+  await start($)
+  await turnOn($)
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(NOW + HOUR) }]
+  await request($, 't1')
+
+  w.clockBroken = true
+  const call = await $.tool.call({ tool: 'Bash', command: 'sleep 3600' })
+
+  expect(call.deny).toMatch(/Frogger/)
+  expect(w.ran).toEqual([])
+})
+
+test('while Frogger is off, guards whose calls fail change nothing', async ($, on) => {
+  const w = world(on)
+  await start($)
+  w.usageBroken = true
+  w.envBroken = true
+  w.clockBroken = true
+
+  const response = await request($, 't1')
+  const call = await $.tool.call({ tool: 'Bash', command: 'ls' })
+
+  expect(response.answer).toBe('working')
+  expect(w.requests).toEqual(['t1'])
+  expect(call.deny).toBeUndefined()
+  expect(w.ran).toEqual(['Bash'])
 })
