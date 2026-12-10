@@ -320,3 +320,18 @@ test('while Frogger is off a session keeps nothing for other sessions and reads 
   expect(response.answer).toBe('working')
   expect(w.shared).toEqual({ readings: other })
 })
+
+test('a turn the user interrupts at the last usage window\'s soft stop leaves the run on until a turn ends by itself', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock, { cap: 1 })
+  w.readings = [{ kind: 'five_hour', percentUsed: 92, resetsAt: iso(NOW + HOUR) }]
+
+  const interrupted = await $.turn.complete({ turnId: 't1', answer: 'half', durationMs: 1, isAborted: true, reason: 'aborted' })
+  await clock.settle()
+  expect(interrupted.text).toBe('half')
+  expect(w.submitted).toEqual([])
+
+  const shown = await turnEnds($, 't2')
+  expect(shown.text).toMatch(/Frogger ended the run/)
+})

@@ -11,6 +11,9 @@ export const DEFAULT_CAP = 3
 export const windowOf = (run: Run) => run.window ?? 1
 export const capOf = (run: Run) => run.cap ?? DEFAULT_CAP
 
+// "1 usage window", "3 usage windows"
+export const usageWindows = (n: number) => `${n} usage window${n === 1 ? '' : 's'}`
+
 // "usage window 2 of 3"
 export const windowText = (run: Run) => `usage window ${windowOf(run)} of ${capOf(run)}`
 
@@ -77,7 +80,7 @@ const toldText = (run: Run) =>
   'your turn: the run ends with it, and nothing will wake this session.'
 
 const reportText = (run: Run) =>
-  `Frogger ended the run: it has used its ${capOf(run)} usage windows. Start no new work. Tell the user where things ` +
+  `Frogger ended the run: it has used its ${usageWindows(capOf(run))}. Start no new work. Tell the user where things ` +
   `stand toward the goal (${run.goal}): what is done and what is left.`
 
 // Tools the cap's notice applies to: every one but Frogger's own, so frogger_done stays callable. (A matcher, as a
@@ -101,5 +104,5 @@ export async function capEnd($: EngineInterface, hard: Record<WindowKind, number
   await $.state.set(RUN, null)
   // Not from inside the hook: a submit waits for the session to go idle, which this turn's end is holding up.
   if (run.isCapTold !== true) $.clock.after(0, () => void $.prompt.submit({ text: reportText(run) }))
-  return `Frogger ended the run: it has used its ${capOf(run)} usage windows.`
+  return `Frogger ended the run: it has used its ${usageWindows(capOf(run))}.`
 }

@@ -1,7 +1,7 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
 import { accountReadings } from './account'
-import { CAP_PROPERTIES, NOT_FROGGER, capEnd, capFrom, capNotice, capOf, isLastWindow, resumed, windowText } from './windows'
+import { CAP_PROPERTIES, NOT_FROGGER, capEnd, capFrom, capNotice, capOf, isLastWindow, resumed, usageWindows, windowText } from './windows'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -156,7 +156,7 @@ function endedText(stop: Pause, run: Run) {
   const stopped = stop.windows.length > 1 ? 'are at their stops' : 'is at its stop'
   return (
     `Frogger ended the run: ${windowsName(stop.windows)} ${stopped}, and the run has used ` +
-    `its ${capOf(run)} usage windows. Nothing will wake this session.`
+    `its ${usageWindows(capOf(run))}. Nothing will wake this session.`
   )
 }
 
@@ -217,7 +217,7 @@ export const register: Register = on => {
     const cap = capFrom({ cap: e.cap, capConfirmed: e.capConfirmed })
     if ('deny' in cap) return cap
     await $.state.set(RUN, { goal, pause: null, window: 1, cap: cap.cap })
-    return { result: `Frogger is on, for up to ${cap.cap} usage windows. Goal: ${goal}` }
+    return { result: `Frogger is on, for up to ${usageWindows(cap.cap)}. Goal: ${goal}` }
   })
 
   on('tool.call', { tool: TOOL_DONE }, async $ => {
@@ -245,7 +245,8 @@ export const register: Register = on => {
     return notice === undefined ? next(e) : { deny: notice }
   })
 
-  on('turn.complete', async ($, e, next) => {
+  // Not on a turn the user interrupted: they may want to talk, and the next turn that ends by itself ends the run.
+  on('turn.complete', { isAborted: false }, async ($, e, next) => {
     const result = await next(e)
     const ended = e.agentId === undefined ? await capEnd($, await hardStops($)) : undefined
     return ended === undefined ? result : { ...result, text: ended }
