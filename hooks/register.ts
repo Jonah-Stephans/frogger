@@ -169,9 +169,10 @@ function armWake($: EngineInterface, until: number, now: number) {
   wakeTimer = $.clock.after(Math.max(0, Math.min(until - now, CHECK_MS)), () => void check())
 }
 
+// A battery pause has no wake of its own: the battery check lifts it or ends the run.
 async function rearmWake($: EngineInterface) {
   const run = await takeBackRun($)
-  if (run?.pause) armWake($, run.pause.until, await $.clock.now())
+  if (run?.pause && run.pause.cause !== 'battery') armWake($, run.pause.until, await $.clock.now())
 }
 
 // Ends the run, its wait and keep-awake included.
@@ -264,10 +265,10 @@ export const register: Register = on => {
     } catch (error) {
       $.ui.log(`frogger: the wake was not re-armed: ${String(error)}`)
     }
-    // Keep-awake again after a reload or a restart, while the run (taken back above) is on.
-    await restartKeepAwake($, (await getRun($)) !== null).catch(error =>
-      $.ui.log(`frogger: keep-awake not restarted: ${String(error)}`),
-    )
+    // Keep-awake and the battery check again after a reload or a restart, while the run (taken back above) is on.
+    const isOn = await isRunOn($)
+    await restartKeepAwake($, isOn).catch(error => $.ui.log(`frogger: keep-awake not restarted: ${String(error)}`))
+    if (isOn) startBatteryCheck($)
     return result
   })
 

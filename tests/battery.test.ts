@@ -29,7 +29,7 @@ const MAC = {
 // prints (or `{ fails }`: the command can't run), `batteryReads` the commands the mod ran. `requests` are the
 // model requests that reached the model, `aborted` the turns the mod cancelled, `submitted` the prompts it sent,
 // `started`/`stopped` the keep-awake tasks.
-function world(on: On, os: Os = 'macos') {
+function world(on: On, os: Os = 'macos', earlier?: { run: unknown }) {
   const w = {
     readings: [
       { kind: 'five_hour', percentUsed: 10, resetsAt: iso(NOW + 4 * HOUR) },
@@ -48,6 +48,15 @@ function world(on: On, os: Os = 'macos') {
   on('fs.exists', (_, e) => ({ value: os === 'macos' && e.path === MAC_MARKER }))
   mock.store(on)
   on('session.id', () => ({ value: 's1' }))
+  // `earlier`: the run an earlier load of the mod left in the session's state (a reload), read until the mod writes.
+  let isRunWritten = earlier === undefined
+  on('state.get', (_, e, next) =>
+    !isRunWritten && e.key === 'run' ? { value: { value: earlier?.run, version: 1 } } : next(e),
+  )
+  on('state.set', (_, e, next) => {
+    if (e.key === 'run') isRunWritten = true
+    return next(e)
+  })
   on('process.run', (_, e) => {
     w.batteryReads.push([...e.argv])
     if (typeof w.battery !== 'string') return { deny: w.battery.fails }
@@ -367,4 +376,38 @@ test("a sub-agent's requests are refused during a battery pause too", async ($, 
 
   expect(refused.answer).toMatch(/battery/)
   expect(w.requests).toEqual([])
+})
+
+// A run an earlier load of the mod left paused for the battery, 20 hours ago.
+const batteryPausedRun = {
+  goal: 'ship issue 412',
+  pause: { until: NOW + 4 * HOUR, windows: [], cause: 'battery' },
+  window: 2,
+  cap: 3,
+}
+
+test('after a reload mid battery pause, plugging in still wakes the session', async ($, on) => {
+  const w = world(on, 'macos', { run: batteryPausedRun })
+  const clock = mock.clock(on, { now: NOW })
+  w.battery = MAC.low
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(10 * MINUTE)
+  expect((await request($, 't1')).answer).toMatch(/battery/)
+
+  w.battery = MAC.pluggedIn
+  await clock.advance(5 * MINUTE)
+
+  expect(w.submitted).toEqual([expect.stringMatching(/plugged in again, and the run is in usage window 2 of 3/)])
+})
+
+test('after a reload mid battery pause, the 24 hours still end the run, with no usage wake', async ($, on) => {
+  const w = world(on, 'macos', { run: batteryPausedRun })
+  const clock = mock.clock(on, { now: NOW })
+  w.battery = MAC.low
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  await clock.set(NOW + 5 * HOUR)
+
+  expect(w.submitted).toEqual([])
+  expect(w.logs.join('\n')).toMatch(/Frogger ended the run: this machine stayed unplugged/)
 })
