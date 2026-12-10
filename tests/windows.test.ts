@@ -1,7 +1,7 @@
 import type { Engine, MockClock } from 'claude-code/testing'
 import type { AgentInfo, SessionRateLimit } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import { DAY, HOUR, iso, MINUTE, NOW, request, SKILL, START, TYPED, world, type World } from './world'
+import { DAY, HOUR, iso, MINUTE, NOW, request, SKILL, START, toldWith, TYPED, world, type World } from './world'
 
 // Frogger 5 (dotfiles#98): a run's usage windows, its cap, and sessions sharing one account.
 
@@ -123,7 +123,7 @@ async function turnEnds($: Engine, turnId: string, agentId?: string) {
   return $.turn.complete({ turnId, answer: 'done for now', durationMs: 1, isAborted: false, reason: 'answer', ...(agentId ? { agentId } : {}) })
 }
 
-test('at the soft stop of the last usage window the agent is told once to report, and the run ends with its turn', async ($, on) => {
+test('at the soft stop of the last usage window the agent is told once to report, beside a tool result, and the run ends with its turn', async ($, on) => {
   const w = world(on)
   const clock = w.clock
   await turnOn($, clock, { cap: 1 })
@@ -134,10 +134,13 @@ test('at the soft stop of the last usage window the agent is told once to report
 
   w.readings = [{ kind: 'five_hour', percentUsed: 90, resetsAt: iso(reset) }]
   const told = await $.tool.call({ tool: 'Bash', command: 'npm test' })
-  expect(told.deny).toMatch(/last usage window \(1 of 1\)/)
-  expect(told.deny).toMatch(/Start no new work/)
-  expect(told.deny).toMatch(/where things stand/)
-  expect(await $.tool.call({ tool: 'Read', file_path: '/notes.md' })).toMatchObject({ result: 'ran' })
+  expect(told).toMatchObject({ result: 'ran' })
+  expect(toldWith(told)).toMatch(/last usage window \(1 of 1\)/)
+  expect(toldWith(told)).toMatch(/Start no new work/)
+  expect(toldWith(told)).toMatch(/where things stand/)
+  const after = await $.tool.call({ tool: 'Read', file_path: '/notes.md' })
+  expect(after).toMatchObject({ result: 'ran' })
+  expect(toldWith(after)).toBeUndefined()
 
   const shown = await turnEnds($, 't1')
   await clock.settle()
@@ -160,7 +163,7 @@ test('the weekly soft stop counts in the last usage window too, and a sub-agent 
   expect(await $.tool.call({ tool: 'Bash', command: 'npm test', agentId: 'a1' })).toMatchObject({ result: 'ran' })
   await turnEnds($, 's1', 'a1')
   const told = await $.tool.call({ tool: 'Bash', command: 'npm test' })
-  expect(told.deny).toMatch(/last usage window/)
+  expect(toldWith(told)).toMatch(/last usage window/)
 })
 
 test('a last usage window that reaches its soft stop with no tool call left still ends the run, and the agent is asked to report', async ($, on) => {
@@ -324,7 +327,8 @@ test('in the last usage window a new sub-agent is refused, and the run ends only
 
   w.agents = [{ ...writer, status: 'completed' }]
   const told = await $.tool.call({ tool: 'Bash', command: 'git status' })
-  expect(told.deny).toMatch(/where things stand/)
+  expect(told).toMatchObject({ result: 'ran' })
+  expect(toldWith(told)).toMatch(/where things stand/)
   const shown = await turnEnds($, 't2')
   expect(shown.text).toMatch(/Frogger ended the run/)
 })

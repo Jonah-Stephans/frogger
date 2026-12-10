@@ -1,7 +1,7 @@
 import type { Engine, MockClock } from 'claude-code/testing'
 import type { AgentInfo } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import { HOUR, iso, MINUTE, NOW, request, TYPED, world } from './world'
+import { HOUR, iso, MINUTE, NOW, request, toldWith, TYPED, world } from './world'
 
 async function start($: Engine, clock: MockClock) {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -80,7 +80,7 @@ test('at the soft stop the sub-agents already running keep working', async ($, o
   expect(w.stopped).toEqual([])
 })
 
-test('a single agent with no sub-agents gets the soft-stop message once, on its next tool call', async ($, on) => {
+test('a single agent with no sub-agents gets the soft-stop message once, with the result of its next tool call, which runs', async ($, on) => {
   const w = world(on)
   const clock = w.clock
   await start($, clock)
@@ -91,11 +91,12 @@ test('a single agent with no sub-agents gets the soft-stop message once, on its 
   const second = await $.tool.call({ tool: 'Bash', command: 'npm test' })
   const third = await $.tool.call({ tool: 'Read', file_path: 'a.ts' })
 
-  expect(first.deny).toMatch(/your 5-hour usage window is nearly used up/)
-  expect(first.deny).toMatch(/end your turn/)
-  expect(second.deny).toBeUndefined()
-  expect(third.deny).toBeUndefined()
-  expect(w.ran).toEqual(['Bash', 'Read'])
+  expect(first).toMatchObject({ result: 'ran' })
+  expect(toldWith(first)).toMatch(/your 5-hour usage window is nearly used up/)
+  expect(toldWith(first)).toMatch(/end your turn/)
+  expect(toldWith(second)).toBeUndefined()
+  expect(toldWith(third)).toBeUndefined()
+  expect(w.ran).toEqual(['Bash', 'Bash', 'Read'])
 })
 
 test('an orchestrator with sub-agents running is told when it launches one, not on its other calls', async ($, on) => {
@@ -140,9 +141,10 @@ test('the soft-stop message comes again in a later usage window', async ($, on) 
   w.readings = [{ kind: 'five_hour', percentUsed: 90, resetsAt: iso(NOW + 6 * HOUR) }]
   const again = await $.tool.call({ tool: 'Bash', command: 'npm test' })
 
-  expect(first.deny).toMatch(/nearly used up/)
-  expect(fresh.deny).toBeUndefined()
-  expect(again.deny).toMatch(/nearly used up/)
+  expect(toldWith(first)).toMatch(/nearly used up/)
+  expect(toldWith(fresh)).toBeUndefined()
+  expect(toldWith(again)).toMatch(/nearly used up/)
+  expect(w.ran).toEqual(['Bash', 'Bash', 'Bash'])
 })
 
 test("at the hard stop a sub-agent's model request is refused and the running sub-agents are stopped", async ($, on) => {

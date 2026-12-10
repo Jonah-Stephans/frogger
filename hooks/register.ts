@@ -313,8 +313,13 @@ export const register: Register = on => {
     if (run === null) return next(e)
     if (!isInForce(run.pause, await $.clock.now())) {
       // The last usage window has its own soft stop (hooks/windows.ts): the run ends there instead of pausing.
-      const deny = isLastWindow(run) ? await capNotice($, e) : await softStop($, e)
-      return deny === undefined ? next(e) : { deny }
+      const answer = isLastWindow(run) ? await capNotice($, e) : await softStop($, e)
+      if (answer === undefined) return next(e)
+      if ('deny' in answer) return answer
+      // The call runs, so the agent finishes its step; the message rides beside its result.
+      const result = await next(e)
+      if (result.deny !== undefined) return { deny: `${result.deny}\n\n${answer.tell}` }
+      return { ...result, context: [...(result.context ?? []), answer.tell] }
     }
     if (run.pause?.cause === 'battery') return { deny: BATTERY_TOOL_DENY }
     return { deny: 'Frogger has paused this session until the usage window reopens, and wakes it by itself then.' }

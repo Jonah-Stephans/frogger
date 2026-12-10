@@ -82,17 +82,21 @@ function softStopText(kinds: WindowKind[] | 'unreadable') {
   )
 }
 
-// What the soft stop says to a tool call, or undefined to let it run. Asked by the tool-call guard while a run is
-// on and not paused. An Agent launch is refused every time; the main agent's other calls get the message once per
-// usage window, and only when no sub-agent is running (an orchestrator hears it when it next launches one).
-// Sub-agents' calls and Frogger's own tools always run.
-export async function softStop($: EngineInterface, e: ToolCallInput): Promise<string | undefined> {
+// What the soft stop does to a tool call: refuses it (`deny`), lets it run and tells the agent beside its result
+// (`tell`), or, undefined, lets it run untouched.
+export type SoftStopAnswer = { deny: string } | { tell: string } | undefined
+
+// What the soft stop does to a tool call. Asked by the tool-call guard while a run is on and not paused. An Agent
+// launch is refused every time; the main agent's other calls run, and the first of them in a usage window carries the
+// message, only when no sub-agent is running (an orchestrator hears it when it next launches one), so the agent
+// finishes its current step. Sub-agents' calls and Frogger's own tools always run.
+export async function softStop($: EngineInterface, e: ToolCallInput): Promise<SoftStopAnswer> {
   const over = await overSoftStops($).then(
     ws => ws.map(w => w.kind),
     () => 'unreadable' as const,
   )
   // Unread usage counts as over for a launch, the one call the soft stop must hold; the hard stop guards the rest.
-  if (over === 'unreadable') return e.tool === 'Agent' ? softStopText(over) : undefined
+  if (over === 'unreadable') return e.tool === 'Agent' ? { deny: softStopText(over) } : undefined
   await noteSoftStop($, over.length > 0)
   const { isSoftStopTold } = await getSubagents($)
   if (over.length === 0) {
@@ -102,12 +106,12 @@ export async function softStop($: EngineInterface, e: ToolCallInput): Promise<st
   const isMain = e.agentId === undefined
   if (e.tool === 'Agent') {
     if (isMain) await setSubagents($, { isSoftStopTold: true })
-    return softStopText(over)
+    return { deny: softStopText(over) }
   }
   if (!isMain || isSoftStopTold || e.tool.startsWith('mcp__frogger__')) return undefined
   if (await isAnyWorking($)) return undefined
   await setSubagents($, { isSoftStopTold: true })
-  return softStopText(over)
+  return { tell: softStopText(over) }
 }
 
 // At the hard stop, once a request is refused: notes the sub-agents the stop cuts off (every one still working,

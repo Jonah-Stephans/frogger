@@ -57,7 +57,8 @@ Frogger reads your account's usage before every model request, so work in your o
 | 5-hour       | 90%       | 95%       |
 | Weekly       | 95%       | 98%       |
 
-At the soft stop Frogger refuses new sub-agents and tells the agent to stop at a clean point. Sub-agents already
+At the soft stop Frogger refuses new sub-agents and tells the agent to stop at a clean point: the agent's next tool
+call still runs, so it can finish its current step, and the message comes with its result. Sub-agents already
 running get to finish. At the hard stop it refuses every model request, the main agent's and each sub-agent's,
 without calling the model. It also cancels the turn and stops any sub-agent still working.
 

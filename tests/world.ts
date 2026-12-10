@@ -214,3 +214,7 @@ export async function request($: Engine, turnId: string, agentId?: string) {
 export async function startSession($: Engine) {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 }
+
+// What the model reads beside a tool call's result that the user never sees (Frogger's soft-stop message), or
+// undefined when nothing rides along.
+export const toldWith = (result: { context?: readonly string[] }) => result.context?.join('\n')
