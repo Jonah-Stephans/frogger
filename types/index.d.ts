@@ -1,12 +1,30 @@
 // A usage window Frogger guards, as Claude Code's readings name it.
 export type WindowKind = 'five_hour' | 'seven_day'
 
-// A pause: the windows over their stops and when the session wakes, in `$.clock.now()` milliseconds.
-export type Pause = { until: number; windows: WindowKind[] }
+// A pause: the windows over their stops and when the session wakes, in `$.clock.now()` milliseconds. `cause`
+// 'unchecked': Frogger couldn't check the usage (unreadable, or a guard threw), so no window is named and it
+// looks again soon.
+// `isSameWindow`: the pause came on the first reply after a wake (another session had used the new window), so
+// the run is still in the usage window it was in.
+export type Pause = { until: number; windows: WindowKind[]; cause?: 'unchecked'; isSameWindow?: true }
 
 // A Frogger run, kept per session; `null` while Frogger is off. `isTestStopSpent`: the hand run's forced stop
-// (FROGGER_TEST_FORCE_STOP) has happened in this run.
-export type Run = { goal: string; pause: Pause | null; isTestStopSpent?: true }
+// (FROGGER_TEST_FORCE_STOP) has happened in this run. `sinceWake`: requests let through since the last wake, kept
+// until the first reply's numbers are in (hooks/same-window.ts). `window`, `cap` and `isCapTold` belong to
+// hooks/windows.ts.
+export type Run = { goal: string; pause: Pause | null; isTestStopSpent?: true; sinceWake?: number } & RunWindows
+
+// The usage window the run is in (from 1), the most it may use (3 unless the user chose), and whether the agent
+// has been told that the last one is at its soft stop. Absent on a run an older Frogger started: read through
+// hooks/windows.ts, which fills in the defaults.
+export type RunWindows = { window?: number; cap?: number; isCapTold?: true }
+
+// A sub-agent the hard stop cut off, with what it was doing, for the wake message.
+export type CutOff = { id: string; description: string; type: string }
+
+// What the stops know of sub-agents during a run (hooks/subagents.ts): whether the main agent has had the
+// soft-stop message in this usage window, and the sub-agents the hard stop cut off.
+export type Subagents = { isSoftStopTold: boolean; cutOff: CutOff[] }
 
 // Frogger's keep-awake background task: the one running and when it started, or `null` when none runs.
 export type KeepAwake = { taskId: string; startedAt: number } | null
@@ -15,6 +33,7 @@ declare module 'claude-code' {
   interface PluginState {
     frogger: {
       run: Run | null
+      subagents: Subagents | null
       keepAwake: KeepAwake
     }
   }

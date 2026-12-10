@@ -72,10 +72,12 @@ async function startTask($: EngineInterface): Promise<string | undefined> {
 }
 
 // At a session's start: a reload, or Claude Code starting again on a resumed session, mid-run. Whether the old
-// task survived isn't known, so a fresh one starts and then the old one is stopped, with no gap between.
-export async function restartKeepAwake($: EngineInterface) {
+// task survived isn't known, so a fresh one starts and then the old one is stopped, with no gap between. With no
+// run on, a task left over is stopped.
+export async function restartKeepAwake($: EngineInterface, isRunOn: boolean) {
   const { value = null } = await $.state.get(KEEP_AWAKE)
-  if (value !== null && (await startKeepAwake($)) === undefined) await stopTask($, value.taskId)
+  if (!isRunOn) return stopKeepAwake($)
+  if ((await startKeepAwake($)) === undefined && value !== null) await stopTask($, value.taskId)
 }
 
 // Stops the keep-awake task, if one runs.

@@ -17,20 +17,35 @@ type Os = 'macos' | 'linux' | 'windows'
 // Stands for the engine and the machine beneath the mod. `os` is the machine; `started` the background Bash
 // commands that reached the engine (the keep-awake tasks), with the task id each got; `stopped` the task ids
 // TaskStop reached; `refuseBash` makes the engine refuse a background Bash call with that reason. `passed` holds
-// prompts that got past the mod, `requests` the model requests that reached the model.
+// prompts that got past the mod, `requests` the model requests that reached the model. `isStateForgotten` stands
+// for a new process (the Desktop app restarting): the session's state reads empty until the mod writes it.
 function world(on: On, os: Os = 'macos', env: Record<string, string> = {}) {
   const w = {
-    readings: [] as SessionRateLimit[],
+    // A subscription well under its stops: Frogger refuses to start on an account with no usage windows.
+    readings: [
+      { kind: 'five_hour', percentUsed: 10 },
+      { kind: 'seven_day', percentUsed: 10 },
+    ] as SessionRateLimit[],
     started: [] as { command: string; taskId: string; isBackground: boolean }[],
     stopped: [] as string[],
     refuseBash: undefined as string | undefined,
     passed: [] as string[],
     requests: [] as string[],
     logs: [] as string[],
-    checks: [] as { command: string; decision: string }[],
+    isStateForgotten: false,
   }
   mock.env(on, os === 'windows' ? { OS: 'Windows_NT', ...env } : env)
   on('fs.exists', (_, e) => ({ value: os === 'macos' && e.path === MAC_MARKER }))
+  mock.store(on)
+  on('session.id', () => ({ value: 's1' }))
+  // A new process: the session's state reads empty until the mod writes it again; the store keeps what it held.
+  on('state.get', (_, e, next) => (w.isStateForgotten ? { value: { value: undefined, version: 0 } } : next(e)))
+  on('state.set', (_, e, next) => {
+    w.isStateForgotten = false
+    return next(e)
+  })
+  on('agent.list', () => ({ value: [] }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__frogger__${e.name}` } }))
@@ -81,10 +96,10 @@ async function request($: Engine, turnId: string) {
   }
 }
 
-async function turnOn($: Engine, clock: MockClock, goal = 'ship issue 412: done when its PR is open') {
+async function turnOn($: Engine, clock: MockClock, goal = 'ship issue 412: done when its PR is open', cap?: number) {
   await $.command.run({ command: SKILL, args: goal, ...TYPED })
   await clock.settle()
-  return $.tool.call({ tool: 'mcp__frogger__frogger_start', goal })
+  return $.tool.call({ tool: 'mcp__frogger__frogger_start', goal, ...(cap === undefined ? {} : { cap }) })
 }
 
 test('turning Frogger on starts a keep-awake command as a background Bash task', async ($, on) => {
@@ -246,4 +261,42 @@ test("the model's own call of the keep-awake command is not let through by Frogg
 
   expect(call.isError ?? call.deny !== undefined).toBe(true)
   expect(w.started).toHaveLength(1)
+})
+
+test('a restart of the process mid-run (the Desktop app updating) starts keep-awake again', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+
+  w.isStateForgotten = true
+  await start($)
+
+  expect(w.started.map(s => s.taskId)).toEqual(['b1', 'b2'])
+})
+
+test('a run that ends at the stop in its last usage window stops the keep-awake task', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock, 'ship issue 412', 1)
+
+  w.readings = [{ kind: 'five_hour', percentUsed: 97, resetsAt: iso(NOW + HOUR) }]
+  const refused = await request($, 't1')
+
+  expect(refused.answer).toMatch(/Frogger ended the run/)
+  expect(w.stopped).toEqual(['b1'])
+})
+
+test("a run that ends at its last usage window's soft stop stops the keep-awake task with the turn", async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock, 'ship issue 412', 1)
+  w.readings = [{ kind: 'five_hour', percentUsed: 91, resetsAt: iso(NOW + HOUR) }]
+
+  const shown = await $.turn.complete({ turnId: 't1', answer: 'done for now', durationMs: 1, isAborted: false, reason: 'answer' })
+
+  expect(shown.text).toMatch(/Frogger ended the run/)
+  expect(w.stopped).toEqual(['b1'])
 })
