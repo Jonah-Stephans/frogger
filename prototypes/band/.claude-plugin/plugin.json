@@ -1,6 +1,0 @@
-{
-  "name": "frogger-band-prototype",
-  "version": "0.0.1",
-  "description": "THROWAWAY (Frogger 2): the Frogger band with fake data, cycling its states for screenshots",
-  "types": "./types/index.d.ts"
-}
