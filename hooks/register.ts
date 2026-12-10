@@ -1,7 +1,7 @@
 import type { Chunk, EngineInterface, Register, SessionRateLimit, Timer, TurnStepInput, TurnStepResult } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
 import { accountReadings } from './account'
-import { keepRun, takeBackRun } from './kept-run'
+import { getRun, isRunOn, keepRun, takeBackRun } from './run'
 import { letThrough, paused, sameWindowPausedText, woken } from './same-window'
 import { startRefusal, TOOL_GUARD_FAILED_TEXT, UNCHECKED_PAUSED_TEXT, uncheckedPause, uncheckedWakeText } from './fail-closed'
 import { CAP_PROPERTIES, capEnd, capFrom, capNotice, capOf, endsRun, isLastWindow, nextWindow, usageWindows, windowText } from './windows'
@@ -14,8 +14,6 @@ import { BATTERY_PAUSED_TEXT, BATTERY_TOOL_DENY, holdForBattery, isInForce, star
 // request first checks the account's usage; at the hard stop the request is refused without calling the
 // model, the main turn is cancelled, and the session waits for the window to reopen. While Frogger is off
 // every hook passes its event on untouched.
-
-const RUN = { plugin: 'frogger', key: 'run' } as const
 
 const HARD_STOP: Record<WindowKind, number> = { five_hour: 95, seven_day: 98 }
 
@@ -46,25 +44,6 @@ const WINDOW_NAME: Record<WindowKind, string> = { five_hour: '5-hour', seven_day
 
 const TOOL_START = 'mcp__frogger__frogger_start'
 const TOOL_DONE = 'mcp__frogger__frogger_done'
-
-async function getRun($: EngineInterface): Promise<Run | null> {
-  const { value = null } = await $.state.get(RUN)
-  isKnownOn = value !== null
-  return value
-}
-
-// Whether a run was on at the last read of the run state. A guard's `.catch` falls back on it when the state
-// itself can't be read; until a read says a run is on, a failed guard lets the call go, so it never blocks a
-// session with Frogger off.
-let isKnownOn = false
-
-async function isRunOn($: EngineInterface) {
-  try {
-    return (await getRun($)) !== null
-  } catch {
-    return isKnownOn
-  }
-}
 
 // The pause a guard that threw refuses under: the one in force, or a new one as for usage it couldn't check.
 async function pauseForFailedGuard($: EngineInterface): Promise<Pause | null> {

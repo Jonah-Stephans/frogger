@@ -1,13 +1,13 @@
 import type { On } from 'claude-code'
 import type { CantKeepAwake, Run } from '../types'
 import { isInForce } from './battery'
+import { getRun } from './run'
 import { capOf, nextWindow, windowText } from './windows'
 
 // The band (dotfiles#102, its form decided in docs/band.md): while a run is on, a label at the right of the prompt
 // footer, after the engine's own mode labels ("focus", "memory paused"), says what Frogger is doing. It takes no rows
 // and needs no other mod. Words only: "Frogger" green and bold, the rest dim.
 
-const RUN = { plugin: 'frogger', key: 'run' } as const
 const SUBAGENTS = { plugin: 'frogger', key: 'subagents' } as const
 const CANT_KEEP_AWAKE = { plugin: 'frogger', key: 'cantKeepAwake' } as const
 
@@ -49,7 +49,7 @@ function clockTime(at: number, now: number) {
 export function registerBand(on: On) {
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
     // Reading the state while drawing redraws the label whenever the run changes.
-    const { value: run = null } = await $.state.get(RUN)
+    const run = await getRun($)
     const engine = await next(e)
     if (run === null) return engine
     const now = await $.clock.now()

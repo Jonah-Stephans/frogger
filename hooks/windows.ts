@@ -1,6 +1,6 @@
 import type { EngineInterface, ToolCallInput } from 'claude-code'
 import type { Pause, Run } from '../types'
-import { keepRun } from './kept-run'
+import { getRun, keepRun } from './run'
 import { isAnyWorking, noteSoftStop, overSoftStops, resetSubagents, type SoftStopAnswer } from './subagents'
 
 // A run's usage windows (dotfiles#98). The run starts in usage window 1; each pause for the 5-hour or weekly limit
@@ -52,8 +52,6 @@ export function capFrom(input: { cap?: unknown; capConfirmed?: unknown }): { cap
   return { cap }
 }
 
-const RUN = { plugin: 'frogger', key: 'run' } as const
-
 // Whether a usage window is at its soft stop now ('unreadable' when usage can't be read).
 async function atSoftStop($: EngineInterface): Promise<boolean | 'unreadable'> {
   return overSoftStops($).then(
@@ -77,7 +75,7 @@ const reportText = (run: Run) =>
 // launch is refused every time (also when usage can't be read); the main agent's other calls run, and the first of
 // them carries the notice, when no sub-agent is running. Sub-agents' calls and Frogger's own tools run untouched.
 export async function capNotice($: EngineInterface, e: ToolCallInput): Promise<SoftStopAnswer> {
-  const { value: run = null } = await $.state.get(RUN)
+  const run = await getRun($)
   if (run === null) return undefined
   const isSoft = await atSoftStop($)
   if (isSoft !== 'unreadable') await noteSoftStop($, isSoft)
@@ -92,7 +90,7 @@ export async function capNotice($: EngineInterface, e: ToolCallInput): Promise<S
 // run ends, and if the agent wasn't told yet it is asked to report. Returns the line shown beneath the turn's answer,
 // or undefined. Throws when the usage can't be read.
 export async function capEnd($: EngineInterface): Promise<string | undefined> {
-  const { value: run = null } = await $.state.get(RUN)
+  const run = await getRun($)
   if (run === null || run.pause !== null || !isLastWindow(run)) return undefined
   if (run.isCapTold !== true && (await overSoftStops($)).length === 0) return undefined
   if (await isAnyWorking($)) return undefined

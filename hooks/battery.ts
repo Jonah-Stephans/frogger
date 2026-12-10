@@ -1,7 +1,7 @@
 import type { EngineInterface, Timer } from 'claude-code'
 import type { Pause, Run } from '../types'
 import { os, stopKeepAwake, type Os } from './keep-awake'
-import { keepRun } from './kept-run'
+import { getRun, keepRun } from './run'
 import { resetSubagents, wakeCutOffs } from './subagents'
 import { windowText } from './windows'
 
@@ -9,8 +9,6 @@ import { windowText } from './windows'
 // battery every few minutes with a one-off command. On battery below 10% the run pauses as at the hard stop, until
 // the machine is plugged in; a battery pause ends no usage window. Unplugged for 24 hours, the run ends. A battery
 // that can't be read (a desktop, a command that fails) counts as plugged in.
-
-const RUN = { plugin: 'frogger', key: 'run' } as const
 
 const LOW_PERCENT = 10
 const CHECK_MS = 3 * 60_000
@@ -112,11 +110,6 @@ const pluggedInText = (run: Run) =>
 
 export const BATTERY_TOOL_DENY =
   'Frogger has paused this session until this machine is plugged in, and wakes it by itself then.'
-
-async function getRun($: EngineInterface): Promise<Run | null> {
-  const { value = null } = await $.state.get(RUN)
-  return value
-}
 
 // At a wake from a usage pause: on a low battery the run goes from that pause into a battery pause (in the usage
 // window the wake moved it to) rather than back to work. Resolves to whether it did; the caller wakes the session

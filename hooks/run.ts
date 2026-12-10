@@ -1,11 +1,33 @@
 import type { EngineInterface } from 'claude-code'
 import type { Run } from '../types'
 
+// The run (types/index.d.ts): read here and written only through `keepRun`.
+//
 // Where a run is kept (dotfiles#99). `$.state` outlives a reload of the mod but not a restart of the session's
 // process, as when the Desktop app restarts itself to update. So every write of the run also goes to `$.store`,
 // under the session's id, and a session that starts with no run in its state takes it back from there.
 
 const RUN = { plugin: 'frogger', key: 'run' } as const
+
+// The run, or null while Frogger is off. Read while drawing, it redraws the band whenever the run changes.
+export async function getRun($: EngineInterface): Promise<Run | null> {
+  const { value = null } = await $.state.get(RUN)
+  isKnownOn = value !== null
+  return value
+}
+
+// Whether a run was on at the last read of the run state. A guard's `.catch` falls back on it when the state
+// itself can't be read; until a read says a run is on, a failed guard lets the call go, so it never blocks a
+// session with Frogger off.
+let isKnownOn = false
+
+export async function isRunOn($: EngineInterface) {
+  try {
+    return (await getRun($)) !== null
+  } catch {
+    return isKnownOn
+  }
+}
 
 // The session the store's copy belongs to; learnt at session.start, which a reload and a restart both run.
 let storeKey: string | undefined
