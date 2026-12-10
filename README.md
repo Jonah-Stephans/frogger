@@ -87,8 +87,12 @@ While a run is on, a short label sits at the right of the prompt footer:
 - Frogger wrapping up, usage window 1 of 3
 - Frogger paused until 3:40 PM, then usage window 2 of 3
 - Frogger paused until plugged in
+- Frogger working, usage window 1 of 3, can't keep this Mac awake
 
-It's words only. Your status line already shows the percentages.
+The time is in your own clock format, with the day when the wait runs past today ("paused until Mon 3:40 PM", as a
+weekly wait can). The keep-awake warning, the one part in yellow, stays for as long as it applies. It's words
+only. Your status line already shows the percentages. Your own footer labels ("focus", "memory paused") stay, with
+Frogger's after them.
 
 ## Keep-awake and battery
 

@@ -14,5 +14,22 @@ Decided by Jonah, 2026-12-09: **a label at the right of the prompt footer**, bes
 - It's drawn by a `ui.render` hook on `SessionMode` that keeps the engine's labels (`await next(e)`) and adds its
   own tree after them.
 
-The prototype is `prototypes/band/` (throwaway; ticket 9 deletes it). Screenshots of the Herdr runs were reviewed
-in Jonah's session; Desktop not yet seen.
+The throwaway prototype (`prototypes/band/`) is gone; screenshots of its Herdr runs were reviewed in Jonah's session.
+
+## Built in ticket 9 (dotfiles#102)
+
+`hooks/band.tsx`, tests in `tests/band.test.tsx` (terminal and desktop). The label reads the run's state, so it
+redraws whenever the run changes:
+
+- Off: nothing; the engine's labels as they are. On: the engine's labels, a dim " & " when there are any, then
+  Frogger's. The engine's tree stays even with no labels, so a mod beneath that draws there isn't hidden.
+- "working" or "wrapping up" (a usage window at its soft stop, as the last tool call found it: also while an
+  orchestrator waits on running sub-agents, and in the last usage window), with the usage window.
+- "paused until 3:40 PM, then usage window 2 of 3": the wake time in the runtime's local time zone and LANG's
+  locale (Date and Intl, both present in the harness and a real session), with the weekday when it isn't today
+  ("Mon 3:40 PM"). A pause that ends no usage window (usage it couldn't check) names the same usage window.
+- "paused until plugged in" for a battery pause; its time is when the run would end, so it isn't shown.
+- ", can't keep this Mac awake" (this computer on Linux and Windows) in yellow, after any of the above, while
+  keep-awake can't run (`frogger.cantKeepAwake`). Only that part is yellow; the prototype made the whole tail yellow.
+
+Desktop: not yet seen in the app.
