@@ -12,6 +12,8 @@ const RUN = { plugin: 'frogger', key: 'run' } as const
 // What the label says after "Frogger".
 function words(run: Run, now: number) {
   if (isInForce(run.pause, now)) {
+    // A battery pause's `until` is when the run ends unplugged, not a wake.
+    if (run.pause!.cause === 'battery') return ' paused until plugged in'
     return ` paused until ${clockTime(run.pause!.until, now)}, then usage window ${nextWindow(run)} of ${capOf(run)}`
   }
   return ` working, ${windowText(run)}`

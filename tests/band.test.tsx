@@ -132,6 +132,18 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
+  test(`on a low battery, the footer says it waits for the plug, not for a time (${surface})`, async ($, on) => {
+    const w = world(on)
+    const clock = mock.clock(on, { now: NOW })
+    await turnOn($, clock)
+    w.battery = LOW
+    await clock.advance(5 * MINUTE)
+
+    const ui = await $.ui.mount(footer(surface))
+    expect(await label(ui)).toBe('Frogger paused until plugged in')
+    await ui.unmount()
+  })
+
   test(`with Frogger off, the footer shows only the engine's labels (${surface})`, async ($, on) => {
     world(on)
     mock.clock(on, { now: NOW })
