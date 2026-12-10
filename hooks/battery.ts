@@ -76,6 +76,9 @@ const PARSE: Record<Os, (out: string) => Power | null> = { macos: parseMac, linu
 // The battery now, or null when it can't be read: no battery, or the command failed.
 async function readPower($: EngineInterface): Promise<Power | null> {
   try {
+    // For a hand run: `FROGGER_TEST_BATTERY=<percent>` reads as on battery at that charge.
+    const test = Number((await $.env.get('FROGGER_TEST_BATTERY')) ?? NaN)
+    if (Number.isFinite(test)) return { percent: test, isOnBattery: true }
     const system = await os($)
     const result = await $.process.run(COMMAND[system], { timeoutMs: 20_000 })
     return typeof result?.stdout === 'string' ? PARSE[system](result.stdout) : null

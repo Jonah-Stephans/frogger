@@ -73,6 +73,8 @@ async function noteCantKeepAwake($: EngineInterface, isCant: boolean) {
 // undefined once it runs.
 async function startTask($: EngineInterface): Promise<string | undefined> {
   try {
+    // For a hand run: `FROGGER_TEST_NO_KEEP_AWAKE=1` stands for a keep-awake command that was refused.
+    if ((await $.env.get('FROGGER_TEST_NO_KEEP_AWAKE')) === '1') return 'FROGGER_TEST_NO_KEEP_AWAKE is set'
     const command = COMMAND[await os($)]
     const call = await $.tool.call({ tool: 'Bash', command, description: DESCRIPTION, run_in_background: true })
     if (call.deny !== undefined) return call.deny

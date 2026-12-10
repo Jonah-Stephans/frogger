@@ -21,7 +21,7 @@ const LOW = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=7340131)\
 
 // Stands for the engine and the machine beneath the mod: the account's usage readings, what the Mac's battery
 // command prints, and whether a policy refuses the keep-awake command.
-function world(on: On, os: 'macos' | 'linux' = 'macos') {
+function world(on: On, os: 'macos' | 'linux' = 'macos', env: Record<string, string> = {}) {
   const w = {
     readings: [
       { kind: 'five_hour', percentUsed: 10, resetsAt: iso(NOW + 4 * HOUR) },
@@ -31,7 +31,7 @@ function world(on: On, os: 'macos' | 'linux' = 'macos') {
     keepAwakeDeny: undefined as string | undefined,
     subagents: [] as AgentInfo[],
   }
-  mock.env(on, {})
+  mock.env(on, env)
   on('fs.exists', (_, e) => ({ value: os === 'macos' && e.path === MAC_MARKER }))
   mock.store(on)
   on('session.id', () => ({ value: 's1' }))
@@ -291,6 +291,27 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
     const ui = await $.ui.mount(footer(surface))
     expect(await label(ui)).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // Switches for a hand run, so each state can be seen in a real session.
+  test(`FROGGER_TEST_BATTERY=<percent> reads as on battery at that charge, for a hand run (${surface})`, async ($, on) => {
+    world(on, 'macos', { FROGGER_TEST_BATTERY: '8' })
+    const clock = mock.clock(on, { now: NOW })
+    await turnOn($, clock)
+
+    const ui = await $.ui.mount(footer(surface))
+    expect(await label(ui)).toBe('Frogger paused until plugged in')
+    await ui.unmount()
+  })
+
+  test(`FROGGER_TEST_NO_KEEP_AWAKE=1 stands for keep-awake refused, for a hand run (${surface})`, async ($, on) => {
+    world(on, 'macos', { FROGGER_TEST_NO_KEEP_AWAKE: '1' })
+    const clock = mock.clock(on, { now: NOW })
+    await turnOn($, clock)
+
+    const ui = await $.ui.mount(footer(surface))
+    expect(await label(ui)).toBe("Frogger working, usage window 1 of 3, can't keep this Mac awake")
     await ui.unmount()
   })
 }
