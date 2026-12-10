@@ -20,11 +20,11 @@ export function registerBand(on: On) {
     const engine = await next(e)
     if (run === null) return engine
     const { Box, Text } = $.ui.resolve(e)
-    const hasModes = e.props.modes.length > 0
+    // The engine's labels stay in the tree even when there are none, so what another mod draws there isn't hidden.
     return (
       <Box>
-        {hasModes ? engine : null}
-        {hasModes ? <Text dimColor> & </Text> : null}
+        {engine}
+        {e.props.modes.length > 0 ? <Text dimColor> & </Text> : null}
         <Text color="success" bold>
           Frogger
         </Text>

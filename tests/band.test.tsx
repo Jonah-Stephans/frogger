@@ -99,4 +99,37 @@ for (const surface of ['terminal', 'desktop'] as const) {
     expect(await label(ui)).toBe('Frogger working, usage window 1 of 3')
     await ui.unmount()
   })
+
+  test(`with Frogger off, the footer shows only the engine's labels (${surface})`, async ($, on) => {
+    world(on)
+    mock.clock(on, { now: NOW })
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+    const ui = await $.ui.mount(footer(surface, ['focus']))
+    expect(await label(ui)).toBeUndefined()
+    expect(await ui.keepsBeneath()).toBe(true)
+    await ui.unmount()
+  })
+
+  test(`the engine's own mode labels stay, with Frogger's after them (${surface})`, async ($, on) => {
+    world(on)
+    const clock = mock.clock(on, { now: NOW })
+    await turnOn($, clock)
+
+    const ui = await $.ui.mount(footer(surface, ['focus', 'memory paused']))
+    expect(await ui.keepsBeneath()).toBe(true)
+    expect(await label(ui)).toBe('Frogger working, usage window 1 of 3')
+    await ui.unmount()
+  })
+
+  test(`the label goes once the run ends (${surface})`, async ($, on) => {
+    world(on)
+    const clock = mock.clock(on, { now: NOW })
+    await turnOn($, clock)
+    await $.command.run({ command: SKILL, args: 'off', ...TYPED })
+
+    const ui = await $.ui.mount(footer(surface))
+    expect(await label(ui)).toBeUndefined()
+    await ui.unmount()
+  })
 }
