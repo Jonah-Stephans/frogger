@@ -337,3 +337,34 @@ for (const os of ['macos', 'linux', 'windows'] as const) {
     expect(answers[3]).toMatch(/battery is below 10%/)
   })
 }
+
+test('a wake at a usage reset on a low battery pauses for the battery instead, in the next usage window', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 97, resetsAt: iso(NOW + HOUR) }]
+  await request($, 't1')
+
+  w.battery = MAC.low
+  w.readings = []
+  await clock.set(NOW + HOUR + 5 * MINUTE)
+
+  expect(w.submitted.filter(t => t.startsWith('Frogger'))).toEqual([])
+  expect((await request($, 't2')).answer).toMatch(/battery is below 10%/)
+  w.battery = MAC.pluggedIn
+  await clock.advance(5 * MINUTE)
+  expect(w.submitted.at(-1)).toMatch(/plugged in again, and the run is in usage window 2 of 3/)
+})
+
+test("a sub-agent's requests are refused during a battery pause too", async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+  w.battery = MAC.low
+  await clock.advance(5 * MINUTE)
+
+  const refused = await request($, 't1', 'agent-1')
+
+  expect(refused.answer).toMatch(/battery/)
+  expect(w.requests).toEqual([])
+})

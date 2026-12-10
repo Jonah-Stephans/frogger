@@ -115,6 +115,15 @@ async function getRun($: EngineInterface): Promise<Run | null> {
   return value
 }
 
+// At a wake from a usage pause: on a low battery the run goes from that pause into a battery pause (in the usage
+// window the wake moved it to) rather than back to work. Resolves to whether it did; the caller wakes the session
+// if not.
+export async function holdForBattery($: EngineInterface, run: Run): Promise<boolean> {
+  if (!isLow(await readPower($))) return false
+  await keepRun($, { ...run, pause: batteryPause(await $.clock.now()) })
+  return true
+}
+
 let checkTimer: Timer | undefined
 
 // Reads the battery now and then every few minutes, for as long as a run is on. At a run's start, and at a

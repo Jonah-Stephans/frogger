@@ -7,7 +7,7 @@ import { startRefusal, TOOL_GUARD_FAILED_TEXT, UNCHECKED_PAUSED_TEXT, uncheckedP
 import { CAP_PROPERTIES, capEnd, capFrom, capNotice, capOf, endsRun, isLastWindow, nextWindow, usageWindows, windowText } from './windows'
 import { cutOff, isAnyWorking, overSoftStops, resetSubagents, softStop, wakeCutOffs } from './subagents'
 import { registerKeepAwake, restartKeepAwake, startKeepAwake, stopKeepAwake } from './keep-awake'
-import { BATTERY_PAUSED_TEXT, BATTERY_TOOL_DENY, isInForce, startBatteryCheck, stopBatteryCheck } from './battery'
+import { BATTERY_PAUSED_TEXT, BATTERY_TOOL_DENY, holdForBattery, isInForce, startBatteryCheck, stopBatteryCheck } from './battery'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -187,6 +187,7 @@ async function wake($: EngineInterface, until: number) {
   const run = await getRun($)
   if (run === null || run.pause === null || run.pause.until !== until) return
   const next = { ...woken(run), window: nextWindow(run) }
+  if (await holdForBattery($, next)) return
   await keepRun($, next)
   await $.prompt.submit({ text: wakeText(run.pause, next) + (await wakeCutOffs($)) })
 }
