@@ -247,3 +247,76 @@ test('before the last usage window, a turn that ends at the soft stop leaves the
   const refused = await request($, 't2')
   expect(refused.answer).toMatch(/Frogger paused this session/)
 })
+
+// Two Frogger sessions on one account. The harness runs one session per test, so the other session is what it
+// leaves in the store Frogger keeps across sessions: the account's readings as it last saw them.
+
+test('a session keeps the account reading it saw for the other Frogger sessions', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+  const seen = [
+    { kind: 'five_hour', percentUsed: 96, resetsAt: iso(NOW + HOUR) },
+    { kind: 'seven_day', percentUsed: 40, resetsAt: iso(NOW + 3 * DAY) },
+  ]
+  w.readings = seen
+
+  await request($, 't1')
+
+  expect(w.shared).toEqual({ readings: seen })
+})
+
+test('two sessions pause on the same reading: one whose own reading is older pauses on the other\'s, and they wake together', async ($, on) => {
+  const reset = NOW + 2 * HOUR
+  const other = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(reset) }]
+  const w = world(on, { readings: other })
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 80, resetsAt: iso(reset) }]
+
+  const refused = await request($, 't1')
+
+  expect(refused.answer).toMatch(/Frogger paused this session/)
+  expect(w.requests).toEqual([])
+  await clock.set(reset + 5 * MINUTE - 1)
+  expect(w.submitted).toEqual([])
+  await clock.set(reset + 5 * MINUTE)
+  expect(w.submitted).toHaveLength(1)
+})
+
+test('a reading another session kept from a usage window that has since reset holds nothing up', async ($, on) => {
+  const old = [{ kind: 'five_hour', percentUsed: 99, resetsAt: iso(NOW - MINUTE) }]
+  const w = world(on, { readings: old })
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 3, resetsAt: iso(NOW + 5 * HOUR) }]
+
+  const response = await request($, 't1')
+
+  expect(response.answer).toBe('working')
+})
+
+test('a lower reading another session kept does not lift this session\'s stop', async ($, on) => {
+  const reset = NOW + HOUR
+  const w = world(on, { readings: [{ kind: 'five_hour', percentUsed: 70, resetsAt: iso(reset) }] })
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(reset) }]
+
+  const refused = await request($, 't1')
+
+  expect(refused.answer).toMatch(/Frogger paused this session/)
+})
+
+test('while Frogger is off a session keeps nothing for other sessions and reads nothing they kept', async ($, on) => {
+  const other = [{ kind: 'five_hour', percentUsed: 99, resetsAt: iso(NOW + HOUR) }]
+  const w = world(on, { readings: other })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  w.readings = [{ kind: 'five_hour', percentUsed: 10, resetsAt: iso(NOW + HOUR) }]
+
+  const response = await request($, 't1')
+
+  expect(response.answer).toBe('working')
+  expect(w.shared).toEqual({ readings: other })
+})

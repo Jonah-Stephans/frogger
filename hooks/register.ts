@@ -1,5 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
+import { accountReadings } from './account'
 import { CAP_PROPERTIES, NOT_FROGGER, capEnd, capFrom, capNotice, capOf, isLastWindow, resumed, windowText } from './windows'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
@@ -49,7 +50,7 @@ const isGuarded = (w: SessionRateLimit): w is SessionRateLimit & { kind: WindowK
 // The windows over their hard stop now, with when each resets. A window whose reset time has passed counts as
 // reset: Claude Code drops it from the readings then, and a stale reading must not hold a run that is free to go.
 async function overStops($: EngineInterface, now: number) {
-  const { rateLimits } = await $.session.usage()
+  const rateLimits = await accountReadings($)
   const stops = await hardStops($)
   return rateLimits
     .filter(isGuarded)

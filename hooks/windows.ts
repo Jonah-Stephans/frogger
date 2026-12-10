@@ -1,5 +1,6 @@
 import type { EngineInterface, SessionRateLimit } from 'claude-code'
 import type { Run, WindowKind } from '../types'
+import { accountReadings } from './account'
 
 // A run's usage windows (dotfiles#98). The run starts in usage window 1; each pause for the 5-hour or weekly limit
 // followed by a resume moves it to the next, a weekly wait counting as one. It may use `cap` of them, 3 unless the
@@ -54,8 +55,8 @@ const RUN = { plugin: 'frogger', key: 'run' } as const
 
 // Whether a usage window is at its soft stop now; a reading whose reset has passed counts as reset.
 async function atSoftStop($: EngineInterface, hard: Record<WindowKind, number>) {
-  const [{ rateLimits }, now] = await Promise.all([$.session.usage(), $.clock.now()])
-  return rateLimits.some((w: SessionRateLimit) => {
+  const [readings, now] = await Promise.all([accountReadings($), $.clock.now()])
+  return readings.some((w: SessionRateLimit) => {
     if (w.kind !== 'five_hour' && w.kind !== 'seven_day') return false
     if (w.resetsAt !== undefined && Date.parse(w.resetsAt) <= now) return false
     return w.percentUsed >= hard[w.kind] - SOFT_GAP[w.kind]
