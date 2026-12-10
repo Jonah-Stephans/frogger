@@ -13,10 +13,18 @@ export type Pause = { until: number; windows: WindowKind[]; cause?: 'unchecked';
 // until the first reply's numbers are in (hooks/same-window.ts).
 export type Run = { goal: string; pause: Pause | null; isTestStopSpent?: true; sinceWake?: number }
 
+// A sub-agent the hard stop cut off, with what it was doing, for the wake message.
+export type CutOff = { id: string; description: string; type: string }
+
+// What the stops know of sub-agents during a run (hooks/subagents.ts): whether the main agent has had the
+// soft-stop message in this usage window, and the sub-agents the hard stop cut off.
+export type Subagents = { isSoftStopTold: boolean; cutOff: CutOff[] }
+
 declare module 'claude-code' {
   interface PluginState {
     frogger: {
       run: Run | null
+      subagents: Subagents | null
     }
   }
 }

@@ -3,6 +3,7 @@ import type { Pause, Run, WindowKind } from '../types'
 import { keepRun, takeBackRun } from './kept-run'
 import { letThrough, paused, sameWindowPausedText, woken } from './same-window'
 import { readUsage, startRefusal, TOOL_GUARD_FAILED_TEXT, UNCHECKED_PAUSED_TEXT, uncheckedPause, uncheckedWakeText } from './fail-closed'
+import { cutOff, isAnyWorking, overSoftStops, resetSubagents, softStop, wakeCutOffs } from './subagents'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -112,6 +113,18 @@ async function verdict($: EngineInterface): Promise<Pause | null> {
   return startPause($, run, { until: Math.max(...over.map(wakeAt)), windows: over.map(w => w.kind) }, now)
 }
 
+// At the soft stop the agent ends its turn at a clean point. Once the main turn has ended with no sub-agent still
+// working, the session pauses until the windows past their soft stop reopen, so it isn't left idle with no wake.
+async function pauseAtSoftStop($: EngineInterface) {
+  const run = await getRun($)
+  const now = await $.clock.now()
+  if (run === null || (run.pause !== null && now < run.pause.until)) return
+  const over = await overSoftStops($)
+  if (over.length === 0 || (await isAnyWorking($))) return
+  const wakeAt = (w: (typeof over)[number]) => (w.resetsAt !== undefined ? w.resetsAt + AFTER_RESET_MS : now + UNKNOWN_RESET_MS)
+  await startPause($, run, { until: Math.max(...over.map(wakeAt)), windows: over.map(w => w.kind) }, now)
+}
+
 async function startPause($: EngineInterface, run: Run, pause: Pause, now: number) {
   const after = paused(run, pause)
   await keepRun($, after)
@@ -151,13 +164,14 @@ async function rearmWake($: EngineInterface) {
 async function endRun($: EngineInterface) {
   cancelWake()
   await keepRun($, null)
+  await resetSubagents($)
 }
 
 async function wake($: EngineInterface, until: number) {
   const run = await getRun($)
   if (run === null || run.pause === null || run.pause.until !== until) return
   await keepRun($, woken(run))
-  await $.prompt.submit({ text: wakeText(run.pause, run.goal) })
+  await $.prompt.submit({ text: wakeText(run.pause, run.goal) + (await wakeCutOffs($)) })
 }
 
 // "your 5-hour usage window is", "your 5-hour and weekly usage windows are": always "usage window", since a bare
@@ -228,7 +242,12 @@ export const register: Register = on => {
   // CronCreate, a sleeping Bash command).
   on('tool.call', async ($, e, next) => {
     const run = await getRun($)
-    if (run === null || run.pause === null || (await $.clock.now()) >= run.pause.until) return next(e)
+    // Frogger's own $.tool.call (TaskStop at the hard stop) never reaches this hook: a plugin's own hooks skip it.
+    if (run === null) return next(e)
+    if (run.pause === null || (await $.clock.now()) >= run.pause.until) {
+      const deny = await softStop($, e)
+      return deny === undefined ? next(e) : { deny }
+    }
     return { deny: 'Frogger has paused this session until the usage window reopens, and wakes it by itself then.' }
   }).catch(async ($, e, next) => (next.called || !(await isRunOn($)) ? next(e) : { deny: TOOL_GUARD_FAILED_TEXT }))
 
@@ -240,6 +259,7 @@ export const register: Register = on => {
     const refusal = await startRefusal($)
     if (refusal !== null) return { deny: refusal }
     await keepRun($, { goal, pause: null })
+    await resetSubagents($)
     return { result: `Frogger is on. Goal: ${goal}` }
   })
 
@@ -247,6 +267,12 @@ export const register: Register = on => {
     if ((await getRun($)) === null) return { result: "Frogger isn't on." }
     await endRun($)
     return { result: 'Frogger is off: the run is over.' }
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId === undefined) await pauseAtSoftStop($).catch(error => $.ui.log(`frogger: ${String(error)}`))
+    return result
   })
 
   on('turn.step', async function* ($, e, next) {
@@ -261,8 +287,10 @@ export const register: Register = on => {
   })
 }
 
-// Answers a model request without calling the model, and cancels the main turn.
+// Answers a model request without calling the model, cancels the main turn and stops the sub-agents still working.
 async function* refuse($: EngineInterface, e: TurnStepInput, text: string): AsyncGenerator<Chunk<'turn.step'>, TurnStepResult> {
+  // Off the request's path, as $.prompt.submit is: stop the sub-agents still working, noting them for the wake.
+  $.clock.after(0, () => void cutOff($, e.agentId).catch(error => $.ui.log(`frogger: ${String(error)}`)))
   yield { kind: 'text', index: 0, text }
   yield { kind: 'stop', stopReason: 'end_turn', usage: null }
   // Past the yields a throw would hand the rest of the stream to the model, so a failed cancel is let go: the
