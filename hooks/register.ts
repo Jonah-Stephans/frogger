@@ -7,7 +7,7 @@ import { startRefusal, TOOL_GUARD_FAILED_TEXT, UNCHECKED_PAUSED_TEXT, uncheckedP
 import { CAP_PROPERTIES, capEnd, capFrom, capNotice, capOf, endsRun, isLastWindow, nextWindow, usageWindows, windowText } from './windows'
 import { cutOff, isAnyWorking, overSoftStops, resetSubagents, softStop, wakeCutOffs } from './subagents'
 import { registerKeepAwake, restartKeepAwake, startKeepAwake, stopKeepAwake } from './keep-awake'
-import { BATTERY_PAUSED_TEXT, BATTERY_TOOL_DENY, startBatteryCheck, stopBatteryCheck } from './battery'
+import { BATTERY_PAUSED_TEXT, BATTERY_TOOL_DENY, isInForce, startBatteryCheck, stopBatteryCheck } from './battery'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -102,7 +102,7 @@ async function verdict($: EngineInterface): Promise<Stop | null> {
   const run = await getRun($)
   if (run === null) return null
   const now = await $.clock.now()
-  if (run.pause !== null && now < run.pause.until) return run.pause
+  if (isInForce(run.pause, now)) return run.pause!
   if (run.isTestStopSpent !== true) {
     const seconds = await testStopSeconds($)
     if (seconds !== undefined) {
@@ -127,7 +127,7 @@ async function verdict($: EngineInterface): Promise<Stop | null> {
 async function pauseAtSoftStop($: EngineInterface) {
   const run = await getRun($)
   const now = await $.clock.now()
-  if (run === null || (run.pause !== null && now < run.pause.until)) return
+  if (run === null || isInForce(run.pause, now)) return
   const over = await overSoftStops($)
   if (over.length === 0 || (await isAnyWorking($))) return
   const wakeAt = (w: (typeof over)[number]) => (w.resetsAt !== undefined ? w.resetsAt + AFTER_RESET_MS : now + UNKNOWN_RESET_MS)
@@ -293,12 +293,12 @@ export const register: Register = on => {
     if (next.origin.plugin === $.plugin.name) return next(e)
     const run = await getRun($)
     if (run === null) return next(e)
-    if (run.pause === null || (await $.clock.now()) >= run.pause.until) {
+    if (!isInForce(run.pause, await $.clock.now())) {
       // The last usage window has its own soft stop (hooks/windows.ts): the run ends there instead of pausing.
       const deny = isLastWindow(run) ? await capNotice($, e) : await softStop($, e)
       return deny === undefined ? next(e) : { deny }
     }
-    if (run.pause.cause === 'battery') return { deny: BATTERY_TOOL_DENY }
+    if (run.pause?.cause === 'battery') return { deny: BATTERY_TOOL_DENY }
     return { deny: 'Frogger has paused this session until the usage window reopens, and wakes it by itself then.' }
   }).catch(async ($, e, next) => (next.called || !(await isRunOn($)) ? next(e) : { deny: TOOL_GUARD_FAILED_TEXT }))
 

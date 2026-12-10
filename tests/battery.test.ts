@@ -207,3 +207,57 @@ test('a battery pause resumes once the machine is plugged in, and wakes the sess
   expect(answered.answer).toBe('working')
   expect(w.requests).toEqual(['t2'])
 })
+
+test('a battery pause is not counted as a usage window, also in the last one', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'mcp__frogger__frogger_start', goal: 'ship issue 412', cap: 1 })
+  await clock.settle()
+
+  for (let i = 0; i < 2; i++) {
+    w.battery = MAC.low
+    await clock.advance(5 * MINUTE)
+    expect((await request($, `low${i}`)).answer).toMatch(/battery/)
+    w.battery = MAC.pluggedIn
+    await clock.advance(5 * MINUTE)
+  }
+
+  expect(w.submitted.filter(t => t.includes('plugged in again'))).toHaveLength(2)
+  expect(w.submitted.at(-1)).toMatch(/usage window 1 of 1/)
+  expect((await request($, 't1')).answer).toBe('working')
+})
+
+test('unplugged for 24 hours, the run ends: keep-awake stops and nothing wakes the session', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+  w.battery = MAC.low
+  await clock.advance(5 * MINUTE)
+  const pausedAt = await clock.now()
+  await request($, 't1')
+
+  await clock.set(pausedAt + 23 * HOUR)
+  expect((await request($, 't2')).answer).toMatch(/battery/)
+  await clock.set(pausedAt + 24 * HOUR)
+
+  expect(w.logs.join('\n')).toMatch(/Frogger ended the run: this machine stayed unplugged for 24 hours/)
+  expect(w.stopped).toEqual(['b1'])
+  expect((await request($, 't3')).answer).toBe('working')
+  expect(w.submitted.filter(t => t.startsWith('Frogger'))).toEqual([])
+  const off = await $.command.run({ command: SKILL, args: 'off', ...TYPED })
+  expect(off.text).toBe("Frogger isn't on.")
+})
+
+test('a machine asleep past the 24 hours ends the run as it wakes, before any request goes out', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+  w.battery = MAC.low
+  await clock.advance(5 * MINUTE)
+
+  await clock.set(NOW + 30 * HOUR)
+
+  expect(w.logs.join('\n')).toMatch(/Frogger ended the run/)
+  expect(w.stopped).toEqual(['b1'])
+})

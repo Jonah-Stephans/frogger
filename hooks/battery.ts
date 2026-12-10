@@ -1,8 +1,8 @@
 import type { EngineInterface, Timer } from 'claude-code'
 import type { Pause, Run } from '../types'
-import { os, type Os } from './keep-awake'
+import { os, stopKeepAwake, type Os } from './keep-awake'
 import { keepRun } from './kept-run'
-import { wakeCutOffs } from './subagents'
+import { resetSubagents, wakeCutOffs } from './subagents'
 import { windowText } from './windows'
 
 // A dead battery never ends a run in the middle of a write (dotfiles#101). While a run is on, Frogger reads the
@@ -88,10 +88,20 @@ const isLow = (power: Power | null) => power !== null && power.isOnBattery && po
 
 const batteryPause = (now: number): Pause => ({ until: now + UNPLUGGED_MS, windows: [], cause: 'battery' })
 
+// Whether a pause holds the run now. A battery pause holds until the battery check lifts it (plugged in) or ends the
+// run (its `until`, 24 hours unplugged): never by the clock alone, so a request that comes before the check can't
+// slip through.
+export const isInForce = (pause: Pause | null, now: number) =>
+  pause !== null && (now < pause.until || pause.cause === 'battery')
+
 export const BATTERY_PAUSED_TEXT =
   `Frogger paused this session: the battery is below ${LOW_PERCENT}% and this machine isn't plugged in. Frogger ` +
   'wakes the session by itself once it is plugged in; if it stays unplugged for 24 hours, the run ends. Type ' +
   '/frogger off to carry on now.'
+
+const UNPLUGGED_END_TEXT =
+  'Frogger ended the run: this machine stayed unplugged for 24 hours with its battery low. Nothing will wake this ' +
+  'session.'
 
 const pluggedInText = (run: Run) =>
   `Frogger woke this session: this machine is plugged in again, and the run is in ${windowText(run)}. Carry on ` +
@@ -130,6 +140,8 @@ async function check($: EngineInterface) {
     const now = await $.clock.now()
     if (run.pause?.cause === 'battery') {
       if (power === null || !power.isOnBattery) await resume($, run)
+      else if (now >= run.pause.until) return await endUnplugged($)
+      else wait = Math.min(CHECK_MS, run.pause.until - now)
     } else if (run.pause === null && isLow(power)) {
       // Only a run with no pause pauses for the battery: one waiting for a usage window checks it at its wake.
       await keepRun($, { ...run, pause: batteryPause(now) })
@@ -145,4 +157,12 @@ async function resume($: EngineInterface, run: Run) {
   const next = { ...run, pause: null }
   await keepRun($, next)
   await $.prompt.submit({ text: pluggedInText(next) + (await wakeCutOffs($)) })
+}
+
+// 24 hours unplugged: the run ends, as `/frogger off` ends it. A battery pause arms no usage wake to cancel.
+async function endUnplugged($: EngineInterface) {
+  await keepRun($, null)
+  await resetSubagents($)
+  await stopKeepAwake($)
+  $.ui.log(UNPLUGGED_END_TEXT)
 }
