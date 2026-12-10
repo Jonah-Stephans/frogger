@@ -70,6 +70,15 @@ installed it, and `/frogger off` answered the same.
 Also checked there: a variable in the `env` block of `~/.claude/settings.json` (`FROGGER_TEST_FORCE_STOP`) reaches
 the mod's `$.env.get`. The Desktop steps below rely on that.
 
+## macOS keep-awake during a wait (ticket 7, done 2026-12-09)
+
+A headless `claude -p --model haiku --plugin-dir` run on Jonah's Mac with `FROGGER_TEST_FORCE_STOP=360`:
+after `frogger_start`, `pmset -g assertions` showed `caffeinate` holding PreventUserIdleSystemSleep on behalf of the
+Claude process (its parent, so `-w $PPID` works). Killing caffeinate 5.5 minutes into the pause, standing in for
+Claude Code's reaper, brought a new one within a second with no turn and no model request. The wake came on time,
+`frogger_done` stopped the task, and afterwards there was no Frogger caffeinate and no assertion. Whether the Mac
+actually stays awake through a long wait with nothing else holding it is the Desktop check below (`pmset -g log`).
+
 ## macOS terminal, full run (Herdr or Ghostty)
 
 On this Mac, `~/frogger` on `main` at 1.0.0. In a Ghostty window, or a Herdr scratch space:

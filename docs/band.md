@@ -32,4 +32,8 @@ redraws whenever the run changes:
 - ", can't keep this Mac awake" (this computer on Linux and Windows) in yellow, after any of the above, while
   keep-awake can't run (`frogger.cantKeepAwake`). Only that part is yellow; the prototype made the whole tail yellow.
 
+In Jonah's Herdr window, 2026-12-09, from two real sessions with the hand-check switches
+(`docs/shots/band-herdr.png`): "Frogger paused until 8:10 PM, then usage window 2 of 3", and "Frogger paused until
+plugged in, can't keep this Mac awake" with the warning in yellow. Nothing else on screen moved: no rows were added.
+
 Desktop: not yet seen in the app.
