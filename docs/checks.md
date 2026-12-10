@@ -4,6 +4,21 @@ What the tests can't show: that Frogger installs from GitHub on a setup that nev
 pauses, wakes and keeps the machine awake on each system. Record each result under its section, with the date,
 and file anything that didn't work as an issue (a sub-issue of dotfiles#94) linked from here.
 
+## Hand-check switches
+
+These variables in the session's environment disable or fake parts of Frogger's guard. They are for checking a
+setup by hand, never for a real run: while one is set, Frogger doesn't guard what it says it guards. Set them in the
+shell that starts `claude`, or in the `env` block of `~/.claude/settings.json`, and remove them afterwards.
+
+- `FROGGER_TEST_THRESHOLDS=<5-hour>,<weekly>` replaces the hard stops (95 and 98).
+- `FROGGER_TEST_SOFT_THRESHOLDS=<5-hour>,<weekly>` replaces the soft stops (90 and 95).
+- `FROGGER_TEST_FORCE_STOP=<seconds>` stops the first request after the run starts, once, as a 5-hour stop whose
+  reset is that many seconds away. The wake comes five minutes after that.
+- `FROGGER_TEST_BATTERY=<percent>` reads the battery as unplugged at that charge (8 makes a battery pause at the
+  first check).
+- `FROGGER_TEST_NO_KEEP_AWAKE=1` acts as if the keep-awake command were refused: the start's warning and the band's
+  yellow "can't keep this Mac awake".
+
 ## Before any check
 
 - GitHub `main` must hold 1.0.0. Installs take whatever is on `main`; `claude plugin list` (or the Desktop app's

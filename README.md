@@ -99,9 +99,10 @@ Frogger's after them.
 
 For the whole run, waits included, Frogger keeps the machine from going to sleep: `caffeinate` on macOS,
 `systemd-inhibit` on Linux, `SetThreadExecutionState` on Windows. The display can still sleep. The command runs as
-a background task of the session and ends with Claude Code, so a crash can't leave the machine awake for good. If
-it can't run (a policy blocks it, say), Frogger still guards your limits and warns you at the start and in the
-band.
+a background task of the session and ends with Claude Code, so a crash can't leave the machine awake for good.
+Frogger lets that one command run without asking you; a rule of yours that denies it still wins
+([docs/decisions.md](docs/decisions.md)). If it can't run (a policy blocks it, say), Frogger still guards your
+limits and warns you at the start and in the band.
 
 Every 3 minutes Frogger reads the battery. On battery below 10% it pauses the run until you plug in, then wakes
 the session. A battery pause doesn't count toward the cap. If the machine stays unplugged for 24 hours, the run
@@ -118,19 +119,6 @@ ends. A machine with no battery, or one Frogger can't read, counts as plugged in
 - **Quitting the Desktop app.** The wait stops with it. The session picks the wait back up the next time you open
   it.
 
-## Checking a setup
-
-Three variables in the session's environment move Frogger's stops, so you can watch a pause and a wake without
-using real usage:
-
-- `FROGGER_TEST_FORCE_STOP=<seconds>` stops the first request after the run starts, once, as a 5-hour stop whose
-  reset is that many seconds away. The wake comes five minutes after that.
-- `FROGGER_TEST_THRESHOLDS=<5-hour>,<weekly>` replaces the hard stops.
-- `FROGGER_TEST_SOFT_THRESHOLDS=<5-hour>,<weekly>` replaces the soft stops.
-
-Set them in the shell that starts `claude`, or in the `env` block of `~/.claude/settings.json`. Leave them unset
-the rest of the time. Step-by-step checks for each system are in [docs/checks.md](docs/checks.md).
-
 ## Developing
 
 ```sh
@@ -139,7 +127,8 @@ claude plugin test .
 ```
 
 `validate` also type-checks the module and tests. It can print `error TS` lines and still say it passed, so read
-its output. Jonah's dotfiles clone this repo to `~/frogger` and register it as a local marketplace, so a session
+its output. Checks by hand on each system, and the switches they use, are in [docs/checks.md](docs/checks.md); why
+Frogger is built the way it is, in [docs/decisions.md](docs/decisions.md). Jonah's dotfiles clone this repo to `~/frogger` and register it as a local marketplace, so a session
 reads it from that folder: edit, then `/reload-plugins`.
 
 ## License
