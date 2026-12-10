@@ -140,9 +140,9 @@ export function stopBatteryCheck() {
 
 async function check($: EngineInterface) {
   checkTimer = undefined
-  if ((await getRun($)) === null) return
   let wait = CHECK_MS
   try {
+    if ((await getRun($)) === null) return
     const power = await readPower($)
     const run = await getRun($)
     if (run === null) return
