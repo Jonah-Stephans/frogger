@@ -24,8 +24,9 @@ export type RunWindows = { window?: number; cap?: number; isCapTold?: true }
 export type CutOff = { id: string; description: string; type: string }
 
 // What the stops know of sub-agents during a run (hooks/subagents.ts): whether the main agent has had the
-// soft-stop message in this usage window, and the sub-agents the hard stop cut off.
-export type Subagents = { isSoftStopTold: boolean; cutOff: CutOff[] }
+// soft-stop message in this usage window, and the sub-agents the hard stop cut off. `isAtSoftStop`: the last tool
+// call found a usage window at its soft stop, so the run is wrapping up (the band says so).
+export type Subagents = { isSoftStopTold: boolean; cutOff: CutOff[]; isAtSoftStop?: boolean }
 
 // Frogger's keep-awake background task: the one running and when it started, or `null` when none runs.
 export type KeepAwake = { taskId: string; startedAt: number } | null

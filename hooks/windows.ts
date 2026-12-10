@@ -1,7 +1,7 @@
 import type { EngineInterface, ToolCallInput } from 'claude-code'
 import type { Pause, Run } from '../types'
 import { keepRun } from './kept-run'
-import { isAnyWorking, overSoftStops, resetSubagents } from './subagents'
+import { isAnyWorking, noteSoftStop, overSoftStops, resetSubagents } from './subagents'
 
 // A run's usage windows (dotfiles#98). The run starts in usage window 1; each pause for the 5-hour or weekly limit
 // followed by a resume moves it to the next, a weekly wait counting as one. It may use `cap` of them, 3 unless the
@@ -81,6 +81,7 @@ export async function capNotice($: EngineInterface, e: ToolCallInput): Promise<s
   const { value: run = null } = await $.state.get(RUN)
   if (run === null) return undefined
   const isSoft = await atSoftStop($)
+  if (isSoft !== 'unreadable') await noteSoftStop($, isSoft)
   if (e.tool === 'Agent') return isSoft === false ? undefined : capText(run)
   if (isSoft !== true || e.agentId !== undefined || e.tool.startsWith('mcp__frogger__')) return undefined
   if (run.isCapTold === true || (await isAnyWorking($))) return undefined

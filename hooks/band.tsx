@@ -8,15 +8,16 @@ import { capOf, nextWindow, windowText } from './windows'
 // and needs no other mod. Words only: "Frogger" green and bold, the rest dim.
 
 const RUN = { plugin: 'frogger', key: 'run' } as const
+const SUBAGENTS = { plugin: 'frogger', key: 'subagents' } as const
 
 // What the label says after "Frogger".
-function words(run: Run, now: number) {
+function words(run: Run, now: number, isAtSoftStop: boolean) {
   if (isInForce(run.pause, now)) {
     // A battery pause's `until` is when the run ends unplugged, not a wake.
     if (run.pause!.cause === 'battery') return ' paused until plugged in'
     return ` paused until ${clockTime(run.pause!.until, now)}, then usage window ${nextWindow(run)} of ${capOf(run)}`
   }
-  return ` working, ${windowText(run)}`
+  return ` ${isAtSoftStop ? 'wrapping up' : 'working'}, ${windowText(run)}`
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -45,6 +46,7 @@ export function registerBand(on: On) {
     const engine = await next(e)
     if (run === null) return engine
     const now = await $.clock.now()
+    const { value: subagents = null } = await $.state.get(SUBAGENTS)
     const { Box, Text } = $.ui.resolve(e)
     // The engine's labels stay in the tree even when there are none, so what another mod draws there isn't hidden.
     return (
@@ -54,7 +56,7 @@ export function registerBand(on: On) {
         <Text color="success" bold>
           Frogger
         </Text>
-        <Text dimColor>{words(run, now)}</Text>
+        <Text dimColor>{words(run, now, subagents?.isAtSoftStop === true)}</Text>
       </Box>
     )
   })

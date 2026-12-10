@@ -1,5 +1,5 @@
 import type { Engine, MockClock, Mounted } from 'claude-code/testing'
-import type { On, SessionRateLimit } from 'claude-code'
+import type { AgentInfo, On, SessionRateLimit } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
 // Frogger 9 (dotfiles#102): while a run is on, a label at the right of the prompt footer says what Frogger is doing,
@@ -29,6 +29,7 @@ function world(on: On) {
     ] as SessionRateLimit[],
     battery: PLUGGED_IN,
     keepAwakeDeny: undefined as string | undefined,
+    subagents: [] as AgentInfo[],
   }
   mock.env(on, {})
   on('fs.exists', (_, e) => ({ value: e.path === MAC_MARKER }))
@@ -37,7 +38,7 @@ function world(on: On) {
   on('process.run', () => ({
     value: { exitCode: 0, stdout: w.battery, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
   }))
-  on('agent.list', () => ({ value: [] }))
+  on('agent.list', () => ({ value: w.subagents }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__frogger__${e.name}` } }))
@@ -70,12 +71,20 @@ async function request($: Engine, turnId: string) {
   }
 }
 
-async function turnOn($: Engine, clock: MockClock) {
+async function turnOn($: Engine, clock: MockClock, cap?: number) {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.command.run({ command: SKILL, args: 'ship issue 412', ...TYPED })
   await clock.settle()
-  await $.tool.call({ tool: 'mcp__frogger__frogger_start', goal: 'ship issue 412: done when its PR is open' })
+  const goal = 'ship issue 412: done when its PR is open'
+  await $.tool.call({ tool: 'mcp__frogger__frogger_start', goal, ...(cap === undefined ? {} : { cap }) })
   await clock.settle()
+}
+
+const atSoftStop = (w: ReturnType<typeof world>) => {
+  w.readings = [
+    { kind: 'five_hour', percentUsed: 91, resetsAt: iso(NOW + 2 * HOUR) },
+    { kind: 'seven_day', percentUsed: 10, resetsAt: iso(NOW + 100 * HOUR) },
+  ]
 }
 
 // The prompt footer's mode labels, as the engine asks the plugins for them.
@@ -100,6 +109,44 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 
+  test(`near a usage limit, the footer says the run is wrapping up (${surface})`, async ($, on) => {
+    const w = world(on)
+    const clock = mock.clock(on, { now: NOW })
+    await turnOn($, clock)
+    atSoftStop(w)
+    await $.tool.call({ tool: 'Read', file_path: '/x' })
+
+    const ui = await $.ui.mount(footer(surface))
+    expect(await label(ui)).toBe('Frogger wrapping up, usage window 1 of 3')
+    await ui.unmount()
+  })
+
+  test(`an orchestrator waiting on its sub-agents near a limit is wrapping up too (${surface})`, async ($, on) => {
+    const w = world(on)
+    const clock = mock.clock(on, { now: NOW })
+    await turnOn($, clock)
+    w.subagents = [{ id: 'a1', description: 'Write the tests', type: 'general-purpose', status: 'running' }]
+    atSoftStop(w)
+    // The main agent isn't told while a sub-agent runs, and the sub-agent carries on.
+    await $.tool.call({ tool: 'Read', file_path: '/x', agentId: 'a1' })
+
+    const ui = await $.ui.mount(footer(surface))
+    expect(await label(ui)).toBe('Frogger wrapping up, usage window 1 of 3')
+    await ui.unmount()
+  })
+
+  test(`in the last usage window, near its limit, the run is wrapping up (${surface})`, async ($, on) => {
+    const w = world(on)
+    const clock = mock.clock(on, { now: NOW })
+    await turnOn($, clock, 1)
+    atSoftStop(w)
+    await $.tool.call({ tool: 'Read', file_path: '/x' })
+
+    const ui = await $.ui.mount(footer(surface))
+    expect(await label(ui)).toBe('Frogger wrapping up, usage window 1 of 1')
+    await ui.unmount()
+  })
+
   test(`paused at a usage limit, the footer says until when, and which usage window comes next (${surface})`, async ($, on) => {
     const w = world(on)
     const clock = mock.clock(on, { now: NOW })
@@ -113,6 +160,25 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount(footer(surface))
     // The wake comes 5 minutes after the reset, in the user's own time format (en-US here: "3:40 PM").
     expect(await label(ui)).toMatch(/^Frogger paused until (3:40 PM|15:40), then usage window 2 of 3$/)
+    await ui.unmount()
+  })
+
+  test(`after the wake, the footer says the run works in the next usage window (${surface})`, async ($, on) => {
+    const w = world(on)
+    const clock = mock.clock(on, { now: NOW })
+    await turnOn($, clock)
+    atSoftStop(w)
+    await $.tool.call({ tool: 'Read', file_path: '/x' })
+    w.readings = [
+      { kind: 'five_hour', percentUsed: 96, resetsAt: iso(NOW + 2 * HOUR) },
+      { kind: 'seven_day', percentUsed: 10, resetsAt: iso(NOW + 100 * HOUR) },
+    ]
+    await request($, 't1')
+    w.readings = [{ kind: 'seven_day', percentUsed: 12, resetsAt: iso(NOW + 100 * HOUR) }]
+    await clock.advance(2 * HOUR + 6 * MINUTE)
+
+    const ui = await $.ui.mount(footer(surface))
+    expect(await label(ui)).toBe('Frogger working, usage window 2 of 3')
     await ui.unmount()
   })
 

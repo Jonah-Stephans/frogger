@@ -7,7 +7,7 @@ import { accountReadings } from './account'
 
 const SUBAGENTS = { plugin: 'frogger', key: 'subagents' } as const
 
-const EMPTY: Subagents = { isSoftStopTold: false, cutOff: [] }
+const EMPTY: Subagents = { isSoftStopTold: false, cutOff: [], isAtSoftStop: false }
 
 // A sub-agent in one of these is still working; the rest have ended (or, for a teammate, wait for a message).
 const WORKING = new Set(['pending', 'running', 'waiting'])
@@ -57,6 +57,13 @@ export async function overSoftStops($: EngineInterface): Promise<{ kind: WindowK
     .map(({ kind, resetsAt }) => ({ kind, resetsAt }))
 }
 
+// Notes whether a usage window is at its soft stop, as the last tool call found it: the band says "wrapping up"
+// while it is. Forgotten with the usage window (`wakeCutOffs`) and at the run's start and end.
+export async function noteSoftStop($: EngineInterface, isAt: boolean) {
+  const subagents = await getSubagents($)
+  if ((subagents.isAtSoftStop === true) !== isAt) await setSubagents($, { isAtSoftStop: isAt })
+}
+
 // Whether any sub-agent is still working.
 export async function isAnyWorking($: EngineInterface) {
   return (await working($)).length > 0
@@ -86,6 +93,7 @@ export async function softStop($: EngineInterface, e: ToolCallInput): Promise<st
   )
   // Unread usage counts as over for a launch, the one call the soft stop must hold; the hard stop guards the rest.
   if (over === 'unreadable') return e.tool === 'Agent' ? softStopText(over) : undefined
+  await noteSoftStop($, over.length > 0)
   const { isSoftStopTold } = await getSubagents($)
   if (over.length === 0) {
     if (isSoftStopTold) await setSubagents($, { isSoftStopTold: false })
