@@ -61,8 +61,9 @@ async function startTask($: EngineInterface): Promise<string | undefined> {
   try {
     const command = COMMAND[await os($)]
     const call = await $.tool.call({ tool: 'Bash', command, description: DESCRIPTION, run_in_background: true })
-    const taskId = call.result?.backgroundTaskId
-    if (taskId === undefined) return call.deny ?? call.text ?? 'the Bash tool started no background task'
+    if (call.deny !== undefined) return call.deny
+    const taskId = call.isError === true ? undefined : call.result.backgroundTaskId
+    if (taskId === undefined) return call.text ?? 'the Bash tool started no background task'
     await $.state.set(KEEP_AWAKE, { taskId, startedAt: await $.clock.now() })
     return undefined
   } catch (error) {
@@ -70,13 +71,25 @@ async function startTask($: EngineInterface): Promise<string | undefined> {
   }
 }
 
-// Stops the keep-awake task, if one runs. Never throws: a task already gone is as good as stopped.
+// At a session's start: a reload, or Claude Code starting again on a resumed session, mid-run. Whether the old
+// task survived isn't known, so a fresh one starts and then the old one is stopped, with no gap between.
+export async function restartKeepAwake($: EngineInterface) {
+  const { value = null } = await $.state.get(KEEP_AWAKE)
+  if (value !== null && (await startKeepAwake($)) === undefined) await stopTask($, value.taskId)
+}
+
+// Stops the keep-awake task, if one runs.
 export async function stopKeepAwake($: EngineInterface) {
+  const { value = null } = await $.state.get(KEEP_AWAKE)
+  if (value === null) return
+  await $.state.set(KEEP_AWAKE, null)
+  await stopTask($, value.taskId)
+}
+
+// Never throws: a task already gone is as good as stopped.
+async function stopTask($: EngineInterface, taskId: string) {
   try {
-    const { value = null } = await $.state.get(KEEP_AWAKE)
-    if (value === null) return
-    await $.state.set(KEEP_AWAKE, null)
-    await $.tool.call({ tool: 'TaskStop', task_id: value.taskId })
+    await $.tool.call({ tool: 'TaskStop', task_id: taskId })
   } catch {
     // Gone already, or nothing to stop it with: Claude Code ends its tasks when it exits.
   }
@@ -86,8 +99,7 @@ export function registerKeepAwake(on: On) {
   // Claude Code may stop the task (it reaps background tasks under critical memory pressure after 30 idle
   // minutes), and its end comes as a notification that would wake the session. Frogger starts the task again
   // and keeps the notification from the model: it's Frogger's business, and mid-pause it would start a turn.
-  on('prompt.submit', async ($, e, next) => {
-    if (e.origin.kind !== 'task-notification') return next(e)
+  on('prompt.submit', { origin: { kind: 'task-notification' } }, async ($, e, next) => {
     const { value = null } = await $.state.get(KEEP_AWAKE)
     if (value === null || !e.text.includes(`<task-id>${value.taskId}</task-id>`)) return next(e)
     if ((await $.clock.now()) - value.startedAt < MIN_LIFE_MS) {

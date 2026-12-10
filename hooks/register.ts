@@ -1,6 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
-import { registerKeepAwake, startKeepAwake, stopKeepAwake } from './keep-awake'
+import { registerKeepAwake, restartKeepAwake, startKeepAwake, stopKeepAwake } from './keep-awake'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -167,7 +167,14 @@ export const register: Register = on => {
         $.ui.log(`frogger: ${tool.name} not registered: ${String(error)}`)
       }
     }
+    await restartKeepAwake($).catch(error => $.ui.log(`frogger: keep-awake not restarted: ${String(error)}`))
     return result
+  })
+
+  // Closing the session ends the run's keep-awake; the run itself is kept for a resume.
+  on('session.end', async ($, e, next) => {
+    await stopKeepAwake($).catch(() => undefined)
+    return next(e)
   })
 
   // `/frogger` is the plugin's skill, run as `frogger:frogger`. `/frogger off` is answered here, with no model

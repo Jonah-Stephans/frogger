@@ -32,7 +32,7 @@ function world(on: On, os: Os = 'macos', env: Record<string, string> = {}) {
   mock.env(on, os === 'windows' ? { OS: 'Windows_NT', ...env } : env)
   on('fs.exists', (_, e) => ({ value: os === 'macos' && e.path === MAC_MARKER }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.end', () => ({}))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__frogger__${e.name}` } }))
   on('command.run', () => ({ text: '' }))
   on('ui.log', (_, e) => {
@@ -149,7 +149,7 @@ const notification = (taskId: string, status = 'killed') => ({
     `<summary>Background command "Keep this machine awake while Frogger runs" was stopped</summary>\n` +
     `</task-notification>`,
   wait: false,
-  origin: { kind: 'task-notification' },
+  origin: { kind: 'task-notification' as const },
 })
 
 test('when Claude Code stops the keep-awake task mid-pause, it starts again and the session stays asleep', async ($, on) => {
@@ -211,4 +211,39 @@ test('a keep-awake task that ends right after it starts is not started again, an
 
   expect(w.started).toHaveLength(1)
   expect(w.logs.join('\n')).toMatch(/can't keep this machine awake/)
+})
+
+test('a reload partway through a run starts a fresh keep-awake task and stops the old one', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+
+  await start($)
+
+  expect(w.started.map(s => s.taskId)).toEqual(['b1', 'b2'])
+  expect(w.stopped).toEqual(['b1'])
+})
+
+test('closing the session stops the keep-awake task', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 's1', resume: { id: 's1' } })
+
+  expect(w.stopped).toEqual(['b1'])
+})
+
+test("the model's own call of the keep-awake command is not let through by Frogger", async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($)
+  await turnOn($, clock)
+
+  const call = await $.tool.call({ tool: 'Bash', command: w.started[0]?.command ?? '', run_in_background: true })
+
+  expect(call.isError ?? call.deny !== undefined).toBe(true)
+  expect(w.started).toHaveLength(1)
 })
