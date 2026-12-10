@@ -71,7 +71,7 @@ async function pauseForFailedGuard($: EngineInterface): Promise<Pause | null> {
     const run = await getRun($)
     if (run === null) return null
     const now = await $.clock.now()
-    if (run.pause !== null && now < run.pause.until) return run.pause
+    if (isInForce(run.pause, now)) return run.pause!
     return await startPause($, run, uncheckedPause(now), now)
   } catch {
     return null
