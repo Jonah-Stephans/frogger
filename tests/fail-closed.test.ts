@@ -16,9 +16,14 @@ const iso = (ms: number) => new Date(ms).toISOString()
 // fails, so the guard throws). `requests` are the requests that reached the model, `aborted` the turns the mod
 // cancelled, `submitted` the prompts it sent, `ran` the tool calls that ran. `forgetState()` stands for a new
 // process: the session's state reads empty until the mod writes it again; the store keeps what it held.
-function world(on: On, options: { env?: Record<string, string>; store?: Record<string, unknown> } = {}) {
+function world(
+  on: On,
+  options: { env?: Record<string, string>; store?: Record<string, unknown>; state?: Record<string, unknown> } = {},
+) {
   const env = options.env ?? {}
   const store = new Map(Object.entries(options.store ?? {}))
+  // What an earlier load of the mod left in the session's state, read until the mod writes the value again.
+  const earlier = new Map(Object.entries(options.state ?? {}))
   const w = {
     readings: [] as SessionRateLimit[],
     usageBroken: false,
@@ -52,9 +57,14 @@ function world(on: On, options: { env?: Record<string, string>; store?: Record<s
     store.delete(e.key)
     return { value: undefined }
   })
-  on('state.get', (_, e, next) => (w.isStateForgotten ? { value: { value: undefined, version: 0 } } : next(e)))
+  on('state.get', (_, e, next) => {
+    if (w.isStateForgotten) return { value: { value: undefined, version: 0 } }
+    if (earlier.has(e.key)) return { value: { value: earlier.get(e.key), version: 1 } }
+    return next(e)
+  })
   on('state.set', (_, e, next) => {
     w.isStateForgotten = false
+    earlier.delete(e.key)
     return next(e)
   })
   on('session.id', () => ({ value: SESSION }))
@@ -288,4 +298,29 @@ test('while Frogger is off, guards whose calls fail change nothing', async ($, o
   expect(w.requests).toEqual(['t1'])
   expect(call.deny).toBeUndefined()
   expect(w.ran).toEqual(['Bash'])
+})
+
+test('a reload during a pause re-arms the wake from the saved run, and it still comes on time', async ($, on) => {
+  const until = NOW + 2 * HOUR
+  const w = world(on, { state: { run: { goal: 'ship issue 412', pause: { until, windows: ['five_hour'] } } } })
+
+  await start($)
+  await w.clock.set(until - 1)
+  expect(w.submitted).toEqual([])
+  await w.clock.set(until)
+
+  expect(w.submitted).toHaveLength(1)
+  expect(w.submitted[0]).toMatch(/your 5-hour usage window is open again/)
+  expect(w.submitted[0]).toContain('ship issue 412')
+})
+
+test('a reload that lands after the wake time wakes the session at once', async ($, on) => {
+  const until = NOW - MINUTE
+  const w = world(on, { state: { run: { goal: 'ship issue 412', pause: { until, windows: ['seven_day'] } } } })
+
+  await start($)
+  await w.clock.settle()
+
+  expect(w.submitted).toHaveLength(1)
+  expect(w.submitted[0]).toMatch(/your weekly usage window is open again/)
 })

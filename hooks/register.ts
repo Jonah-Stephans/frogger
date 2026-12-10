@@ -138,7 +138,12 @@ function armWake($: EngineInterface, until: number, now: number) {
     wakeTimer = undefined
     await wake($, until)
   }
-  wakeTimer = $.clock.after(Math.min(until - now, CHECK_MS), () => void check())
+  wakeTimer = $.clock.after(Math.max(0, Math.min(until - now, CHECK_MS)), () => void check())
+}
+
+async function rearmWake($: EngineInterface) {
+  const run = await getRun($)
+  if (run?.pause) armWake($, run.pause.until, await $.clock.now())
 }
 
 // Ends the run, its wait included.
@@ -198,6 +203,12 @@ export const register: Register = on => {
       } catch (error) {
         $.ui.log(`frogger: ${tool.name} not registered: ${String(error)}`)
       }
+    }
+    // A reload drops the wake timer and keeps the run: arm it again from the saved deadline.
+    try {
+      await rearmWake($)
+    } catch (error) {
+      $.ui.log(`frogger: the wake was not re-armed: ${String(error)}`)
     }
     return result
   })
