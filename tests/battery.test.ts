@@ -1,6 +1,6 @@
 import type { Engine, MockClock } from 'claude-code/testing'
 import { expect, test } from 'claude-code/testing'
-import { HOUR, iso, MAC, MINUTE, NOW, type Os, request, SKILL, TYPED, world } from './world'
+import { HOUR, iso, MAC, MINUTE, NOW, type Os, request, SKILL, TYPED, world, type World } from './world'
 
 // Frogger 8 (dotfiles#101): a dead battery never ends a run in the middle of a write.
 
@@ -275,35 +275,37 @@ test("a sub-agent's requests are refused during a battery pause too", async ($, 
   expect(w.requests).toEqual([])
 })
 
-// A run an earlier load of the mod left paused for the battery, 20 hours ago.
-const batteryPausedRun = {
-  goal: 'ship issue 412',
-  pause: { until: NOW + 4 * HOUR, windows: [], cause: 'battery' },
-  window: 2,
-  cap: 3,
+// The run pauses for the battery in its second usage window (a wake at a usage reset finds the battery low), then the
+// process restarts (the Desktop app updating): the session's state is gone, and the old battery check with it.
+async function batteryPauseThenRestart($: Engine, w: World) {
+  await turnOn($, w.clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 97, resetsAt: iso(NOW + HOUR) }]
+  await request($, 't0')
+  w.battery = MAC.low
+  w.readings = []
+  await w.clock.set(NOW + HOUR + 5 * MINUTE)
+  w.forgetState()
+  await w.clock.advance(5 * MINUTE)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 }
 
-test('after a reload mid battery pause, plugging in still wakes the session', async ($, on) => {
-  const w = world(on, { earlierState: { run: batteryPausedRun } })
-  const clock = w.clock
-  w.battery = MAC.low
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await clock.advance(10 * MINUTE)
+test('after a restart mid battery pause, plugging in still wakes the session', async ($, on) => {
+  const w = world(on)
+  await batteryPauseThenRestart($, w)
+  await w.clock.advance(10 * MINUTE)
   expect((await request($, 't1')).answer).toMatch(/battery/)
 
   w.battery = MAC.pluggedIn
-  await clock.advance(5 * MINUTE)
+  await w.clock.advance(5 * MINUTE)
 
   expect(w.submitted).toEqual([expect.stringMatching(/plugged in again, and the run is in usage window 2 of 3/)])
 })
 
-test('after a reload mid battery pause, the 24 hours still end the run, with no usage wake', async ($, on) => {
-  const w = world(on, { earlierState: { run: batteryPausedRun } })
-  const clock = w.clock
-  w.battery = MAC.low
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+test('after a restart mid battery pause, the 24 hours still end the run, with no usage wake', async ($, on) => {
+  const w = world(on)
+  await batteryPauseThenRestart($, w)
 
-  await clock.set(NOW + 5 * HOUR)
+  await w.clock.set(NOW + 26 * HOUR)
 
   expect(w.submitted).toEqual([])
   expect(w.logs.join('\n')).toMatch(/Frogger ended the run: this machine stayed unplugged/)
