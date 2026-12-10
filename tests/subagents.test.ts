@@ -15,7 +15,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
 // reached the tools, and `requests` the agents whose model requests reached the model ('main' for the main agent).
 function world(on: On, env: Record<string, string> = {}) {
   const w = {
-    readings: [] as SessionRateLimit[],
+    readings: [{ kind: 'five_hour', percentUsed: 0 }, { kind: 'seven_day', percentUsed: 0 }] as SessionRateLimit[],
     isUsageUnreadable: false,
     agents: [] as AgentInfo[],
     stopped: [] as string[],

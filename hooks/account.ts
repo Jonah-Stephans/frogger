@@ -1,4 +1,5 @@
 import type { EngineInterface, SessionRateLimit } from 'claude-code'
+import { readUsage } from './fail-closed'
 
 // The account's usage, shared by every Frogger session on this machine (dotfiles#98). Each session's readings come
 // from its own last API response, so one that has been quiet holds older numbers than one that is working. Every
@@ -18,13 +19,11 @@ const isReading = (v: unknown): v is SessionRateLimit =>
   typeof v === 'object' && v !== null && typeof (v as SessionRateLimit).kind === 'string' && typeof (v as SessionRateLimit).percentUsed === 'number'
 
 // The account's readings: this session's and the ones other sessions kept, the newest of each usage window, leaving
-// out any whose reset has passed. A store that can't be read or written leaves this session's own readings.
-export async function accountReadings($: EngineInterface): Promise<SessionRateLimit[]> {
-  const [{ rateLimits }, kept, now] = await Promise.all([
-    $.session.usage(),
-    $.store.get(KEY).catch(() => undefined),
-    $.clock.now(),
-  ])
+// out any whose reset has passed; null when this session's usage can't be read (hooks/fail-closed.ts). A store that
+// can't be read or written leaves this session's own readings.
+export async function accountReadings($: EngineInterface): Promise<SessionRateLimit[] | null> {
+  const [rateLimits, kept, now] = await Promise.all([readUsage($), $.store.get(KEY).catch(() => undefined), $.clock.now()])
+  if (rateLimits === null) return null
   const byKind = new Map<string, SessionRateLimit>()
   for (const w of [...rateLimits, ...(Array.isArray(kept) ? kept.filter(isReading) : [])]) {
     if (w.resetsAt !== undefined && resetOf(w) <= now) continue

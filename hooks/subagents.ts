@@ -48,6 +48,7 @@ async function softStops($: EngineInterface): Promise<Record<WindowKind, number>
 export async function overSoftStops($: EngineInterface): Promise<{ kind: WindowKind; resetsAt?: number }[]> {
   const now = await $.clock.now()
   const rateLimits = await accountReadings($)
+  if (rateLimits === null) throw new Error("Frogger couldn't read the usage")
   const stops = await softStops($)
   return rateLimits
     .filter(isGuarded)

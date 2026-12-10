@@ -20,7 +20,11 @@ const iso = (ms: number) => new Date(ms).toISOString()
 // mod did.
 function world(on: On, shared: Record<string, unknown> = {}) {
   const w = {
-    readings: [] as SessionRateLimit[],
+    // A subscription's account, well under its stops (Frogger refuses to start on an account with no usage windows).
+    readings: [
+      { kind: 'five_hour', percentUsed: 10, resetsAt: iso(NOW + 4 * HOUR) },
+      { kind: 'seven_day', percentUsed: 10, resetsAt: iso(NOW + 5 * DAY) },
+    ] as SessionRateLimit[],
     shared,
     requests: [] as string[],
     aborted: [] as string[],
@@ -74,8 +78,12 @@ async function turnOn($: Engine, clock: MockClock, input: Record<string, unknown
   return $.tool.call({ tool: START, goal: 'ship issue 412: done when its PR is open', ...input })
 }
 
-// The account reaches a hard stop at `at`, on `kind`, and its window resets at `reset`; returns the refusal.
+// The session works in a usage window (two requests, so the first reply's numbers are in) until, at `at`, the
+// account reaches the hard stop on `kind`, whose window resets at `reset`; returns the refusal.
 async function stopAt($: Engine, w: ReturnType<typeof world>, clock: MockClock, at: number, kind: 'five_hour' | 'seven_day', reset: number, turnId: string) {
+  w.readings = [{ kind, percentUsed: 50, resetsAt: iso(reset) }]
+  await request($, `${turnId}-work-1`)
+  await request($, `${turnId}-work-2`)
   await clock.set(at)
   w.readings = [{ kind, percentUsed: 99, resetsAt: iso(reset) }]
   return request($, turnId)
@@ -360,4 +368,23 @@ test('in the last usage window a new sub-agent is refused, and the run ends only
   expect(told.deny).toMatch(/where things stand/)
   const shown = await turnEnds($, 't2')
   expect(shown.text).toMatch(/Frogger ended the run/)
+})
+
+test('a wake into a usage window another session used up stays in the same usage window, and in the last one does not end the run', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock, { cap: 2 })
+  const firstReset = NOW + 2 * HOUR
+  await stopAt($, w, clock, NOW + HOUR, 'five_hour', firstReset, 't1')
+  await clock.set(firstReset + 5 * MINUTE)
+  expect(w.submitted.at(-1)).toMatch(/usage window 2 of 2/)
+
+  const usedUpReset = firstReset + 5 * HOUR
+  await request($, 't2')
+  w.readings = [{ kind: 'five_hour', percentUsed: 99, resetsAt: iso(usedUpReset) }]
+  const again = await request($, 't3')
+  expect(again.answer).toMatch(/same usage window/)
+
+  await clock.set(usedUpReset + 5 * MINUTE)
+  expect(w.submitted.at(-1)).toMatch(/usage window 2 of 2/)
 })

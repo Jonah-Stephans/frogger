@@ -1,5 +1,6 @@
 import type { EngineInterface, ToolCallInput } from 'claude-code'
-import type { Run } from '../types'
+import type { Pause, Run } from '../types'
+import { keepRun } from './kept-run'
 import { isAnyWorking, overSoftStops, resetSubagents } from './subagents'
 
 // A run's usage windows (dotfiles#98). The run starts in usage window 1; each pause for the 5-hour or weekly limit
@@ -17,12 +18,13 @@ export const usageWindows = (n: number) => `${n} usage window${n === 1 ? '' : 's
 // "usage window 2 of 3"
 export const windowText = (run: Run) => `usage window ${windowOf(run)} of ${capOf(run)}`
 
-// The run once its pause is over. A pause for a usage limit moves it to the next usage window; any other pause
-// (a battery pause, say) has no `windows` and keeps it where it was.
-export function resumed(run: Run): Run {
-  const isLimit = run.pause !== null && run.pause.windows.length > 0
-  return { ...run, pause: null, window: windowOf(run) + (isLimit ? 1 : 0) }
-}
+// Whether a pause is a usage window's end: a pause for a usage limit. Not a pause for usage Frogger couldn't check,
+// one on the first reply after a wake into a usage window another session used (the run is still in the window it
+// was in: hooks/same-window.ts), or a battery pause (no `windows`).
+export const endsRun = (pause: Pause) => pause.windows.length > 0 && pause.cause !== 'unchecked' && pause.isSameWindow !== true
+
+// The usage window the run is in once its pause is over: the next one after a usage window's end.
+export const nextWindow = (run: Run) => windowOf(run) + (run.pause !== null && endsRun(run.pause) ? 1 : 0)
 
 // Whether the run is in the last usage window it may use: a stop there ends the run instead of pausing it.
 export const isLastWindow = (run: Run) => windowOf(run) >= capOf(run)
@@ -82,7 +84,7 @@ export async function capNotice($: EngineInterface, e: ToolCallInput): Promise<s
   if (e.tool === 'Agent') return isSoft === false ? undefined : capText(run)
   if (isSoft !== true || e.agentId !== undefined || e.tool.startsWith('mcp__frogger__')) return undefined
   if (run.isCapTold === true || (await isAnyWorking($))) return undefined
-  await $.state.set(RUN, { ...run, isCapTold: true })
+  await keepRun($, { ...run, isCapTold: true })
   return capText(run)
 }
 
@@ -94,7 +96,7 @@ export async function capEnd($: EngineInterface): Promise<string | undefined> {
   if (run === null || run.pause !== null || !isLastWindow(run)) return undefined
   if (run.isCapTold !== true && (await atSoftStop($)) !== true) return undefined
   if (await isAnyWorking($)) return undefined
-  await $.state.set(RUN, null)
+  await keepRun($, null)
   await resetSubagents($)
   // Not from inside the hook: a submit waits for the session to go idle, which this turn's end is holding up.
   if (run.isCapTold !== true) $.clock.after(0, () => void $.prompt.submit({ text: reportText(run) }))
