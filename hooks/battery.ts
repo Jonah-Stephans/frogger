@@ -2,6 +2,8 @@ import type { EngineInterface, Timer } from 'claude-code'
 import type { Pause, Run } from '../types'
 import { os, type Os } from './keep-awake'
 import { keepRun } from './kept-run'
+import { wakeCutOffs } from './subagents'
+import { windowText } from './windows'
 
 // A dead battery never ends a run in the middle of a write (dotfiles#101). While a run is on, Frogger reads the
 // battery every few minutes with a one-off command. On battery below 10% the run pauses as at the hard stop, until
@@ -91,6 +93,10 @@ export const BATTERY_PAUSED_TEXT =
   'wakes the session by itself once it is plugged in; if it stays unplugged for 24 hours, the run ends. Type ' +
   '/frogger off to carry on now.'
 
+const pluggedInText = (run: Run) =>
+  `Frogger woke this session: this machine is plugged in again, and the run is in ${windowText(run)}. Carry on ` +
+  `toward the goal: ${run.goal}`
+
 export const BATTERY_TOOL_DENY =
   'Frogger has paused this session until this machine is plugged in, and wakes it by itself then.'
 
@@ -122,10 +128,21 @@ async function check($: EngineInterface) {
     const run = await getRun($)
     if (run === null) return
     const now = await $.clock.now()
-    // Only a run with no pause pauses for the battery: one waiting for a usage window checks the battery at its wake.
-    if (run.pause === null && isLow(power)) await keepRun($, { ...run, pause: batteryPause(now) })
+    if (run.pause?.cause === 'battery') {
+      if (power === null || !power.isOnBattery) await resume($, run)
+    } else if (run.pause === null && isLow(power)) {
+      // Only a run with no pause pauses for the battery: one waiting for a usage window checks it at its wake.
+      await keepRun($, { ...run, pause: batteryPause(now) })
+    }
   } catch (error) {
     $.ui.log(`frogger: the battery check failed: ${String(error)}`)
   }
   if (checkTimer === undefined) checkTimer = $.clock.after(wait, () => void check($))
+}
+
+// Plugged in (or the battery can't be read any more): the run goes on in the usage window it was in.
+async function resume($: EngineInterface, run: Run) {
+  const next = { ...run, pause: null }
+  await keepRun($, next)
+  await $.prompt.submit({ text: pluggedInText(next) + (await wakeCutOffs($)) })
 }

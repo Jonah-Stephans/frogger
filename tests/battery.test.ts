@@ -122,3 +122,88 @@ test('on battery below 10%, Frogger pauses as at the hard stop: requests refused
   expect(w.aborted).toEqual(['t1'])
   expect(tool.deny).toMatch(/plugged in/)
 })
+
+test('below 10% while charging, the run carries on', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+
+  w.battery = MAC.lowCharging
+  await clock.advance(5 * MINUTE)
+  const answered = await request($, 't1')
+
+  expect(w.batteryReads.length).toBeGreaterThan(0)
+  expect(answered.answer).toBe('working')
+  expect(w.requests).toEqual(['t1'])
+})
+
+test('a battery above 10% does not pause the run', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+
+  w.battery = MAC.half
+  await clock.advance(5 * MINUTE)
+  await request($, 't1')
+
+  expect(w.requests).toEqual(['t1'])
+})
+
+test('a battery that cannot be read counts as plugged in', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+
+  w.battery = { fails: 'pmset: command not found' }
+  await clock.advance(5 * MINUTE)
+  await request($, 't1')
+
+  expect(w.batteryReads.length).toBeGreaterThan(0)
+  expect(w.requests).toEqual(['t1'])
+})
+
+test('a desktop Mac with no battery carries on', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+
+  w.battery = "Now drawing from 'AC Power'\n"
+  await clock.advance(5 * MINUTE)
+  await request($, 't1')
+
+  expect(w.requests).toEqual(['t1'])
+})
+
+test('while Frogger is off the battery is never read', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  w.battery = MAC.low
+  await clock.advance(HOUR)
+  await request($, 't1')
+
+  expect(w.batteryReads).toEqual([])
+  expect(w.requests).toEqual(['t1'])
+})
+
+test('a battery pause resumes once the machine is plugged in, and wakes the session', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock)
+  w.battery = MAC.low
+  await clock.advance(5 * MINUTE)
+  await request($, 't1')
+  await clock.advance(HOUR)
+  expect(w.submitted.filter(t => t.startsWith('Frogger'))).toEqual([])
+
+  w.battery = MAC.lowCharging
+  await clock.advance(5 * MINUTE)
+  const answered = await request($, 't2')
+
+  expect(w.submitted.at(-1)).toMatch(/^Frogger woke this session: this machine is plugged in again/)
+  expect(w.submitted.at(-1)).toMatch(/usage window 1 of 3/)
+  expect(w.submitted.at(-1)).toMatch(/ship issue 412/)
+  expect(answered.answer).toBe('working')
+  expect(w.requests).toEqual(['t2'])
+})
