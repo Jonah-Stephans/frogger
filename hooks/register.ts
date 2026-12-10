@@ -1,6 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
-import { cutOff, resetSubagents, softStop, wakeCutOffs } from './subagents'
+import { cutOff, isAnyWorking, overSoftStops, resetSubagents, softStop, wakeCutOffs } from './subagents'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -77,6 +77,18 @@ async function verdict($: EngineInterface): Promise<Pause | null> {
   }
   const wakeAt = (w: (typeof over)[number]) => (w.resetsAt !== undefined ? w.resetsAt + AFTER_RESET_MS : now + UNKNOWN_RESET_MS)
   return startPause($, run, { until: Math.max(...over.map(wakeAt)), windows: over.map(w => w.kind) }, now)
+}
+
+// At the soft stop the agent ends its turn at a clean point. Once the main turn has ended with no sub-agent still
+// working, the session pauses until the windows past their soft stop reopen, so it isn't left idle with no wake.
+async function pauseAtSoftStop($: EngineInterface) {
+  const run = await getRun($)
+  const now = await $.clock.now()
+  if (run === null || (run.pause !== null && now < run.pause.until)) return
+  const over = await overSoftStops($)
+  if (over.length === 0 || (await isAnyWorking($))) return
+  const wakeAt = (w: (typeof over)[number]) => (w.resetsAt !== undefined ? w.resetsAt + AFTER_RESET_MS : now + UNKNOWN_RESET_MS)
+  await startPause($, run, { until: Math.max(...over.map(wakeAt)), windows: over.map(w => w.kind) }, now)
 }
 
 async function startPause($: EngineInterface, run: Run, pause: Pause, now: number) {
@@ -204,6 +216,12 @@ export const register: Register = on => {
     if ((await getRun($)) === null) return { result: "Frogger isn't on." }
     await endRun($)
     return { result: 'Frogger is off: the run is over.' }
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId === undefined) await pauseAtSoftStop($).catch(error => $.ui.log(`frogger: ${String(error)}`))
+    return result
   })
 
   on('turn.step', async function* ($, e, next) {

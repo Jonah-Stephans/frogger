@@ -42,15 +42,22 @@ async function softStops($: EngineInterface): Promise<Record<WindowKind, number>
   return { five_hour: fiveHour, seven_day: weekly }
 }
 
-// The windows at or past their soft stop now. A reading whose reset has passed counts as reset, as at the hard stop.
-async function overSoftStops($: EngineInterface): Promise<WindowKind[]> {
+// The windows at or past their soft stop now, with when each resets. A reading whose reset has passed counts as
+// reset, as at the hard stop.
+export async function overSoftStops($: EngineInterface): Promise<{ kind: WindowKind; resetsAt?: number }[]> {
   const now = await $.clock.now()
   const { rateLimits } = await $.session.usage()
   const stops = await softStops($)
   return rateLimits
     .filter(isGuarded)
-    .filter(w => w.percentUsed >= stops[w.kind] && !(w.resetsAt && Date.parse(w.resetsAt) <= now))
-    .map(w => w.kind)
+    .map(w => ({ kind: w.kind, percentUsed: w.percentUsed, resetsAt: w.resetsAt ? Date.parse(w.resetsAt) : undefined }))
+    .filter(w => w.percentUsed >= stops[w.kind] && !(w.resetsAt !== undefined && w.resetsAt <= now))
+    .map(({ kind, resetsAt }) => ({ kind, resetsAt }))
+}
+
+// Whether any sub-agent is still working.
+export async function isAnyWorking($: EngineInterface) {
+  return (await working($)).length > 0
 }
 
 function softStopText(kinds: WindowKind[] | 'unreadable') {
@@ -71,7 +78,10 @@ function softStopText(kinds: WindowKind[] | 'unreadable') {
 // usage window, and only when no sub-agent is running (an orchestrator hears it when it next launches one).
 // Sub-agents' calls and Frogger's own tools always run.
 export async function softStop($: EngineInterface, e: ToolCallInput): Promise<string | undefined> {
-  const over = await overSoftStops($).catch(() => 'unreadable' as const)
+  const over = await overSoftStops($).then(
+    ws => ws.map(w => w.kind),
+    () => 'unreadable' as const,
+  )
   // Unread usage counts as over for a launch, the one call the soft stop must hold; the hard stop guards the rest.
   if (over === 'unreadable') return e.tool === 'Agent' ? softStopText(over) : undefined
   const { isSoftStopTold } = await getSubagents($)
@@ -85,7 +95,7 @@ export async function softStop($: EngineInterface, e: ToolCallInput): Promise<st
     return softStopText(over)
   }
   if (!isMain || isSoftStopTold || e.tool.startsWith('mcp__frogger__')) return undefined
-  if ((await working($)).length > 0) return undefined
+  if (await isAnyWorking($)) return undefined
   await setSubagents($, { isSoftStopTold: true })
   return softStopText(over)
 }

@@ -34,6 +34,7 @@ function world(on: On, env: Record<string, string> = {}) {
     return { value: { startedAt: NOW, context: { window: 200_000 }, rateLimits: w.readings } }
   })
   on('agent.list', () => ({ value: w.agents }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
   on('turn.abort', (_, e) => {
     w.aborted.push(e.turnId)
     return { value: undefined }
@@ -319,4 +320,62 @@ test('FROGGER_TEST_SOFT_THRESHOLDS moves the soft stops, for a hand run', async 
   const refused = await launch($)
 
   expect(refused.deny).toMatch(/your 5-hour usage window is nearly used up/)
+})
+
+// The main agent (or, with `agentId`, a sub-agent) ends its turn.
+const endTurn = ($: Engine, turnId: string, agentId?: string) =>
+  $.turn.complete({ turnId, answer: 'stopping here', durationMs: 1000, isAborted: false, reason: 'answer', agentId })
+
+test('once the main turn ends at the soft stop the session pauses, and wakes when the usage window reopens', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($, clock)
+  const reset = NOW + HOUR
+  w.readings = [{ kind: 'five_hour', percentUsed: 91, resetsAt: iso(reset) }]
+  await $.tool.call({ tool: 'Bash', command: 'npm test' })
+
+  await endTurn($, 't1')
+  const typed = await request($, 't2')
+  await clock.set(reset + 5 * MINUTE - 1)
+  expect(w.submitted).toEqual([])
+  await clock.set(reset + 5 * MINUTE)
+
+  expect(typed.answer).toMatch(/Frogger paused this session/)
+  expect(w.requests).toEqual([])
+  expect(w.submitted).toHaveLength(1)
+  expect(w.submitted[0]).toMatch(/your 5-hour usage window is open again/)
+})
+
+test('at the soft stop the session waits for running sub-agents before it pauses', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($, clock)
+  w.agents = [agent('a1', 'review the diff')]
+  w.readings = [{ kind: 'five_hour', percentUsed: 91, resetsAt: iso(NOW + HOUR) }]
+  await launch($)
+  await endTurn($, 't1')
+
+  await request($, 't2', 'a1')
+  const edited = await $.tool.call({ tool: 'Edit', file_path: 'a.ts', old_string: 'a', new_string: 'b', agentId: 'a1' })
+  await endTurn($, 't2', 'a1')
+  w.agents = [agent('a1', 'review the diff', 'completed')]
+  await request($, 't3')
+  await endTurn($, 't3')
+  const after = await request($, 't4')
+
+  expect(edited.deny).toBeUndefined()
+  expect(w.requests).toEqual(['a1', 'main'])
+  expect(after.answer).toMatch(/Frogger paused this session/)
+})
+
+test('a main turn that ends below the soft stop does not pause the session', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await start($, clock)
+  w.readings = [{ kind: 'five_hour', percentUsed: 89, resetsAt: iso(NOW + HOUR) }]
+
+  await endTurn($, 't1')
+  const next = await request($, 't2')
+
+  expect(next.answer).toBe('working')
 })
