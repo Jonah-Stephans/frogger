@@ -19,7 +19,7 @@ Claude Code 2.1.325, macOS, a session started in a Herdr terminal with `claude '
 A prompt pasted into the terminal by another program (`hc send`) arrives as plain text, not as a slash command, so a
 script can't arm the trigger that way: start the session with the command as its first prompt instead.
 
-## Desktop app (Jonah's other device)
+## Desktop app (on the same Mac as the terminal tests)
 
 - **`$.prompt.submit` works.** 2026-12-09: Jonah ran `/frogger-wake-test 60` in a local Code session of the
   Desktop app (installed through Plugins → Add marketplace `Jonah-Stephans/frogger`). The command answered, and after
