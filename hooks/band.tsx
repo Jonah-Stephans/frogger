@@ -1,5 +1,5 @@
 import type { On } from 'claude-code'
-import type { Run } from '../types'
+import type { CantKeepAwake, Run } from '../types'
 import { isInForce } from './battery'
 import { capOf, nextWindow, windowText } from './windows'
 
@@ -9,6 +9,10 @@ import { capOf, nextWindow, windowText } from './windows'
 
 const RUN = { plugin: 'frogger', key: 'run' } as const
 const SUBAGENTS = { plugin: 'frogger', key: 'subagents' } as const
+const CANT_KEEP_AWAKE = { plugin: 'frogger', key: 'cantKeepAwake' } as const
+
+// How the keep-awake warning names the machine.
+const MACHINE = { macos: 'this Mac', linux: 'this computer', windows: 'this computer' } as const
 
 // What the label says after "Frogger".
 function words(run: Run, now: number, isAtSoftStop: boolean) {
@@ -19,6 +23,9 @@ function words(run: Run, now: number, isAtSoftStop: boolean) {
   }
   return ` ${isAtSoftStop ? 'wrapping up' : 'working'}, ${windowText(run)}`
 }
+
+// The one part in yellow: Frogger still guards the limits, but a sleeping machine wakes the session late.
+const warningText = (cant: NonNullable<CantKeepAwake>) => `, can't keep ${cant.os === null ? 'this computer' : MACHINE[cant.os]} awake`
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
@@ -47,6 +54,7 @@ export function registerBand(on: On) {
     if (run === null) return engine
     const now = await $.clock.now()
     const { value: subagents = null } = await $.state.get(SUBAGENTS)
+    const { value: cant = null } = await $.state.get(CANT_KEEP_AWAKE)
     const { Box, Text } = $.ui.resolve(e)
     // The engine's labels stay in the tree even when there are none, so what another mod draws there isn't hidden.
     return (
@@ -57,6 +65,7 @@ export function registerBand(on: On) {
           Frogger
         </Text>
         <Text dimColor>{words(run, now, subagents?.isAtSoftStop === true)}</Text>
+        {cant === null ? null : <Text color="warning">{warningText(cant)}</Text>}
       </Box>
     )
   })

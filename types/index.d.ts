@@ -31,12 +31,17 @@ export type Subagents = { isSoftStopTold: boolean; cutOff: CutOff[]; isAtSoftSto
 // Frogger's keep-awake background task: the one running and when it started, or `null` when none runs.
 export type KeepAwake = { taskId: string; startedAt: number } | null
 
+// Set while a run is on and Frogger can't keep the machine awake, with the system it runs on (null when that couldn't
+// be told), so the band can warn for as long as it applies; `null` otherwise.
+export type CantKeepAwake = { os: 'macos' | 'linux' | 'windows' | null } | null
+
 declare module 'claude-code' {
   interface PluginState {
     frogger: {
       run: Run | null
       subagents: Subagents | null
       keepAwake: KeepAwake
+      cantKeepAwake: CantKeepAwake
     }
   }
 }

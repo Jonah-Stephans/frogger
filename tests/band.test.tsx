@@ -21,7 +21,7 @@ const LOW = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=7340131)\
 
 // Stands for the engine and the machine beneath the mod: the account's usage readings, what the Mac's battery
 // command prints, and whether a policy refuses the keep-awake command.
-function world(on: On) {
+function world(on: On, os: 'macos' | 'linux' = 'macos') {
   const w = {
     readings: [
       { kind: 'five_hour', percentUsed: 10, resetsAt: iso(NOW + 4 * HOUR) },
@@ -32,7 +32,7 @@ function world(on: On) {
     subagents: [] as AgentInfo[],
   }
   mock.env(on, {})
-  on('fs.exists', (_, e) => ({ value: e.path === MAC_MARKER }))
+  on('fs.exists', (_, e) => ({ value: os === 'macos' && e.path === MAC_MARKER }))
   mock.store(on)
   on('session.id', () => ({ value: 's1' }))
   on('process.run', () => ({
@@ -79,6 +79,17 @@ async function turnOn($: Engine, clock: MockClock, cap?: number) {
   await $.tool.call({ tool: 'mcp__frogger__frogger_start', goal, ...(cap === undefined ? {} : { cap }) })
   await clock.settle()
 }
+
+// What Claude Code submits when a background task ends on its own (seen in a session, 2026-12-09).
+const ended = (taskId: string) => ({
+  text:
+    `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>toolu_01</tool-use-id>\n` +
+    `<output-file>/tmp/tasks/${taskId}.output</output-file>\n<status>failed</status>\n` +
+    `<summary>Background command "Keep this machine awake while Frogger runs" failed</summary>\n` +
+    `</task-notification>`,
+  wait: false,
+  origin: { kind: 'task-notification' as const },
+})
 
 const atSoftStop = (w: ReturnType<typeof world>) => {
   w.readings = [
@@ -207,6 +218,46 @@ for (const surface of ['terminal', 'desktop'] as const) {
 
     const ui = await $.ui.mount(footer(surface))
     expect(await label(ui)).toBe('Frogger paused until plugged in')
+    await ui.unmount()
+  })
+
+  test(`when a policy refuses keep-awake, the footer warns for the whole run (${surface})`, async ($, on) => {
+    const w = world(on)
+    const clock = mock.clock(on, { now: NOW })
+    w.keepAwakeDeny = 'Denied by your organization'
+    await turnOn($, clock)
+
+    const ui = await $.ui.mount(footer(surface))
+    expect(await label(ui)).toBe("Frogger working, usage window 1 of 3, can't keep this Mac awake")
+    await ui.unmount()
+
+    w.battery = LOW
+    await clock.advance(5 * MINUTE)
+    const paused = await $.ui.mount(footer(surface))
+    expect(await label(paused)).toBe("Frogger paused until plugged in, can't keep this Mac awake")
+    await paused.unmount()
+  })
+
+  test(`when the keep-awake command ends as soon as it starts, the footer warns (${surface})`, async ($, on) => {
+    world(on)
+    const clock = mock.clock(on, { now: NOW })
+    await turnOn($, clock)
+    await clock.advance(MINUTE)
+    await $.prompt.submit(ended('b1'))
+
+    const ui = await $.ui.mount(footer(surface))
+    expect(await label(ui)).toBe("Frogger working, usage window 1 of 3, can't keep this Mac awake")
+    await ui.unmount()
+  })
+
+  test(`on a machine other than a Mac, the warning names the computer (${surface})`, async ($, on) => {
+    const w = world(on, 'linux')
+    const clock = mock.clock(on, { now: NOW })
+    w.keepAwakeDeny = 'Denied by your organization'
+    await turnOn($, clock)
+
+    const ui = await $.ui.mount(footer(surface))
+    expect(await label(ui)).toBe("Frogger working, usage window 1 of 3, can't keep this computer awake")
     await ui.unmount()
   })
 

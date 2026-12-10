@@ -7,6 +7,7 @@ import type { KeepAwake } from '../types'
 // under memory pressure, or restart under it for an update.
 
 const KEEP_AWAKE = { plugin: 'frogger', key: 'keepAwake' } as const
+const CANT_KEEP_AWAKE = { plugin: 'frogger', key: 'cantKeepAwake' } as const
 
 export type Os = 'macos' | 'linux' | 'windows'
 
@@ -50,9 +51,22 @@ const warning = (reason: string) =>
 // the transcript), or undefined once it runs. Never throws: a run goes on without it.
 export async function startKeepAwake($: EngineInterface): Promise<string | undefined> {
   const reason = await startTask($)
+  await noteCantKeepAwake($, reason !== undefined)
   if (reason === undefined) return undefined
   $.ui.log(warning(reason))
   return warning(reason)
+}
+
+// Notes whether the machine can't be kept awake, for the band's warning; writes only a change, so a session with
+// Frogger off writes nothing. Never throws.
+async function noteCantKeepAwake($: EngineInterface, isCant: boolean) {
+  try {
+    const { value = null } = await $.state.get(CANT_KEEP_AWAKE)
+    if ((value !== null) === isCant) return
+    await $.state.set(CANT_KEEP_AWAKE, isCant ? { os: await os($).catch(() => null) } : null)
+  } catch (error) {
+    $.ui.log(`frogger: ${String(error)}`)
+  }
 }
 
 // Starts the keep-awake task through the Bash tool, in the background. Resolves to why it couldn't, or
@@ -82,6 +96,7 @@ export async function restartKeepAwake($: EngineInterface, isRunOn: boolean) {
 
 // Stops the keep-awake task, if one runs.
 export async function stopKeepAwake($: EngineInterface) {
+  await noteCantKeepAwake($, false)
   const { value = null } = await $.state.get(KEEP_AWAKE)
   if (value === null) return
   await $.state.set(KEEP_AWAKE, null)
@@ -106,6 +121,7 @@ export function registerKeepAwake(on: On) {
     if (value === null || !e.text.includes(`<task-id>${value.taskId}</task-id>`)) return next(e)
     if ((await $.clock.now()) - value.startedAt < MIN_LIFE_MS) {
       await $.state.set(KEEP_AWAKE, null)
+      await noteCantKeepAwake($, true)
       $.ui.log(warning('its keep-awake command ended as soon as it started'))
       return { drop: "Frogger's keep-awake task ended." }
     }
