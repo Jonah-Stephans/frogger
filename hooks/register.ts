@@ -7,6 +7,7 @@ import { startRefusal, TOOL_GUARD_FAILED_TEXT, UNCHECKED_PAUSED_TEXT, uncheckedP
 import { CAP_PROPERTIES, capEnd, capFrom, capNotice, capOf, endsRun, isLastWindow, nextWindow, usageWindows, windowText } from './windows'
 import { cutOff, isAnyWorking, overSoftStops, resetSubagents, softStop, wakeCutOffs } from './subagents'
 import { registerKeepAwake, restartKeepAwake, startKeepAwake, stopKeepAwake } from './keep-awake'
+import { registerBand } from './band'
 import { BATTERY_PAUSED_TEXT, BATTERY_TOOL_DENY, holdForBattery, isInForce, startBatteryCheck, stopBatteryCheck } from './battery'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
@@ -247,6 +248,7 @@ const TOOLS = [
 
 export const register: Register = on => {
   registerKeepAwake(on)
+  registerBand(on)
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
