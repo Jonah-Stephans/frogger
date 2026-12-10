@@ -17,9 +17,9 @@ and whatever skill they paired it with.
    that clear, ask the user and wait for the answer before starting. Don't guess.
 3. Find the cap: how many usage windows the run may use (a usage window is the stretch between two resets of a
    usage limit, and each pause and wake moves the run to the next one). If the user gave a number ("frogger, up
-   to 8 windows"), that's the cap, and not part of the goal; otherwise leave it out and the cap is 3. If the number is above 3, repeat it
-   back ("Frogger will run for up to 8 usage windows. Is that right?") and wait for the user to confirm it before
-   starting. A typo like 30 would keep the run going for days.
+   to 8 windows"), that's the cap, and not part of the goal; otherwise leave it out and the cap is 3. If the
+   number is above 3, repeat it back ("Frogger will run for up to 8 usage windows. Is that right?") and wait for
+   the user to confirm it before starting. A typo like 30 would keep the run going for days.
 4. Call `frogger_start` with the goal and what counts as done, in one sentence or two, and `cap` if the user gave
    one. For a cap above 3 the user has confirmed, also pass `capConfirmed: true`. Then start the work.
 
