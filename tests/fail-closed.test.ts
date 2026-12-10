@@ -189,3 +189,53 @@ test("Frogger doesn't start while it can't read the usage, and says so", async (
   expect(started.deny).toMatch(/couldn't read your usage/)
   expect(response.answer).toBe('working')
 })
+
+test('a wake into a usage window another session already used pauses again on the first reply, as the same usage window', async ($, on) => {
+  const w = world(on)
+  w.readings = SUBSCRIPTION
+  await start($)
+  await turnOn($, 'ship issue 412')
+  const reset = NOW + HOUR
+  const nextReset = reset + 5 * HOUR
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(reset) }]
+  await request($, 't1')
+
+  // The wake: the readings are still the old window's, whose reset has passed, so the first request goes out.
+  await w.clock.set(reset + 5 * MINUTE)
+  expect(w.submitted).toHaveLength(1)
+  const first = await request($, 't2')
+  expect(first.answer).toBe('working')
+
+  // Its reply reports the new window, already used up by another session.
+  w.readings = [{ kind: 'five_hour', percentUsed: 97, resetsAt: iso(nextReset) }]
+  const refused = await request($, 't2')
+
+  expect(w.requests).toEqual(['t2'])
+  expect(w.aborted).toEqual(['t1', 't2'])
+  expect(refused.answer).toMatch(/your 5-hour usage window was already at its stop when it reopened/)
+  expect(refused.answer).toMatch(/same usage window/)
+
+  await w.clock.set(nextReset + 5 * MINUTE)
+  expect(w.submitted).toHaveLength(2)
+  expect(w.submitted[1]).toMatch(/your 5-hour usage window is open again/)
+})
+
+test('after a wake that gets work done, the next stop is a new usage window', async ($, on) => {
+  const w = world(on)
+  w.readings = SUBSCRIPTION
+  await start($)
+  await turnOn($)
+  const reset = NOW + HOUR
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(reset) }]
+  await request($, 't1')
+
+  await w.clock.set(reset + 5 * MINUTE)
+  w.readings = [{ kind: 'five_hour', percentUsed: 3, resetsAt: iso(reset + 5 * HOUR) }]
+  await request($, 't2')
+  await request($, 't2')
+  w.readings = [{ kind: 'five_hour', percentUsed: 95, resetsAt: iso(reset + 5 * HOUR) }]
+  const refused = await request($, 't2')
+
+  expect(refused.answer).toMatch(/Frogger paused this session: your 5-hour usage window is at its stop/)
+  expect(refused.answer).not.toMatch(/same usage window/)
+})

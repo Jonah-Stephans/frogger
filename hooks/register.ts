@@ -1,5 +1,6 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
+import { letThrough, paused, sameWindowPausedText, woken } from './same-window'
 import { readUsage, startRefusal, UNREADABLE_PAUSED_TEXT, unreadablePause, unreadableWakeText } from './fail-closed'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
@@ -75,7 +76,8 @@ async function verdict($: EngineInterface): Promise<Pause | null> {
   const over = await overStops($, now)
   if (over === null) return startPause($, run, unreadablePause(now), now)
   if (over.length === 0) {
-    if (run.pause !== null) await $.state.set(RUN, { ...run, pause: null })
+    const after = letThrough(run)
+    if (run.pause !== null || run.sinceWake !== after.sinceWake) await $.state.set(RUN, after)
     return null
   }
   const wakeAt = (w: (typeof over)[number]) => (w.resetsAt !== undefined ? w.resetsAt + AFTER_RESET_MS : now + UNKNOWN_RESET_MS)
@@ -83,9 +85,10 @@ async function verdict($: EngineInterface): Promise<Pause | null> {
 }
 
 async function startPause($: EngineInterface, run: Run, pause: Pause, now: number) {
-  await $.state.set(RUN, { ...run, pause })
+  const after = paused(run, pause)
+  await $.state.set(RUN, after)
   armWake($, pause.until, now)
-  return pause
+  return after.pause ?? pause
 }
 
 // The wake timer. A module reload drops it; the pause in session state outlives the reload.
@@ -120,7 +123,7 @@ async function endRun($: EngineInterface) {
 async function wake($: EngineInterface, until: number) {
   const run = await getRun($)
   if (run === null || run.pause === null || run.pause.until !== until) return
-  await $.state.set(RUN, { ...run, pause: null })
+  await $.state.set(RUN, woken(run))
   await $.prompt.submit({ text: wakeText(run.pause, run.goal) })
 }
 
@@ -133,6 +136,7 @@ function windowsText(kinds: WindowKind[]) {
 
 function pausedText(pause: Pause) {
   if (pause.cause === 'unreadable') return UNREADABLE_PAUSED_TEXT
+  if (pause.isSameWindow === true) return sameWindowPausedText(pause)
   const [stop, reopens] = pause.windows.length > 1 ? ['their stops', 'they reopen'] : ['its stop', 'it reopens']
   return (
     `Frogger paused this session: ${windowsText(pause.windows)} at ${stop}. Frogger wakes the session by itself ` +

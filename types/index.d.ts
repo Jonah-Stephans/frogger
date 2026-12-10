@@ -3,11 +3,14 @@ export type WindowKind = 'five_hour' | 'seven_day'
 
 // A pause: the windows over their stops and when the session wakes, in `$.clock.now()` milliseconds. `cause`
 // 'unreadable': Claude Code couldn't read the usage, so no window is named and Frogger looks again soon.
-export type Pause = { until: number; windows: WindowKind[]; cause?: 'unreadable' }
+// `isSameWindow`: the pause came on the first reply after a wake (another session had used the new window), so
+// the run is still in the usage window it was in.
+export type Pause = { until: number; windows: WindowKind[]; cause?: 'unreadable'; isSameWindow?: true }
 
 // A Frogger run, kept per session; `null` while Frogger is off. `isTestStopSpent`: the hand run's forced stop
-// (FROGGER_TEST_FORCE_STOP) has happened in this run.
-export type Run = { goal: string; pause: Pause | null; isTestStopSpent?: true }
+// (FROGGER_TEST_FORCE_STOP) has happened in this run. `sinceWake`: requests let through since the last wake, kept
+// until the first reply's numbers are in (hooks/same-window.ts).
+export type Run = { goal: string; pause: Pause | null; isTestStopSpent?: true; sinceWake?: number }
 
 declare module 'claude-code' {
   interface PluginState {
