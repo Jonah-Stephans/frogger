@@ -1,5 +1,5 @@
 import type { Engine, MockClock } from 'claude-code/testing'
-import type { On, SessionRateLimit } from 'claude-code'
+import type { AgentInfo, On, SessionRateLimit } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
 // Frogger 5 (dotfiles#98): a run's usage windows, its cap, and sessions sharing one account.
@@ -25,8 +25,11 @@ function world(on: On, shared: Record<string, unknown> = {}) {
     requests: [] as string[],
     aborted: [] as string[],
     submitted: [] as string[],
+    // Sub-agents the session has, as `$.agent.list` reports them.
+    agents: [] as AgentInfo[],
   }
   mock.env(on, {})
+  on('agent.list', () => ({ value: w.agents }))
   on('store.get', (_, e) => ({ value: w.shared[e.key] }))
   on('store.set', (_, e) => {
     w.shared[e.key] = e.value
@@ -332,6 +335,29 @@ test('a turn the user interrupts at the last usage window\'s soft stop leaves th
   expect(interrupted.text).toBe('half')
   expect(w.submitted).toEqual([])
 
+  const shown = await turnEnds($, 't2')
+  expect(shown.text).toMatch(/Frogger ended the run/)
+})
+
+test('in the last usage window a new sub-agent is refused, and the run ends only once the running ones are done', async ($, on) => {
+  const w = world(on)
+  const clock = mock.clock(on, { now: NOW })
+  await turnOn($, clock, { cap: 1 })
+  const writer: AgentInfo = { id: 'a1', description: 'write the tests', type: 'general-purpose', status: 'running' }
+  w.agents = [writer]
+  w.readings = [{ kind: 'five_hour', percentUsed: 91, resetsAt: iso(NOW + HOUR) }]
+
+  const launch = await $.tool.call({ tool: 'Agent', description: 'review', prompt: 'review it', subagent_type: 'general-purpose' })
+  expect(launch.deny).toMatch(/last usage window/)
+  expect(launch.deny).toMatch(/launch no new sub-agents/)
+  expect(launch.deny).not.toMatch(/wakes/)
+  expect(await $.tool.call({ tool: 'Bash', command: 'git status' })).toMatchObject({ result: 'ran' })
+  const waiting = await turnEnds($, 't1')
+  expect(waiting.text).toBe('done for now')
+
+  w.agents = [{ ...writer, status: 'completed' }]
+  const told = await $.tool.call({ tool: 'Bash', command: 'git status' })
+  expect(told.deny).toMatch(/where things stand/)
   const shown = await turnEnds($, 't2')
   expect(shown.text).toMatch(/Frogger ended the run/)
 })

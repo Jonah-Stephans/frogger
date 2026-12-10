@@ -1,7 +1,8 @@
 import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
 import { accountReadings } from './account'
-import { CAP_PROPERTIES, NOT_FROGGER, capEnd, capFrom, capNotice, capOf, isLastWindow, resumed, usageWindows, windowText } from './windows'
+import { CAP_PROPERTIES, capEnd, capFrom, capNotice, capOf, isLastWindow, resumed, usageWindows, windowText } from './windows'
+import { cutOff, isAnyWorking, overSoftStops, resetSubagents, softStop, wakeCutOffs } from './subagents'
 
 // Frogger runs a session to its goal without paying for overage (dotfiles#94). While a run is on, every model
 // request first checks the account's usage; at the hard stop the request is refused without calling the
@@ -84,6 +85,18 @@ async function verdict($: EngineInterface): Promise<Stop | null> {
   return startPause($, run, { until: Math.max(...over.map(wakeAt)), windows: over.map(w => w.kind) }, now)
 }
 
+// At the soft stop the agent ends its turn at a clean point. Once the main turn has ended with no sub-agent still
+// working, the session pauses until the windows past their soft stop reopen, so it isn't left idle with no wake.
+async function pauseAtSoftStop($: EngineInterface) {
+  const run = await getRun($)
+  const now = await $.clock.now()
+  if (run === null || (run.pause !== null && now < run.pause.until)) return
+  const over = await overSoftStops($)
+  if (over.length === 0 || (await isAnyWorking($))) return
+  const wakeAt = (w: (typeof over)[number]) => (w.resetsAt !== undefined ? w.resetsAt + AFTER_RESET_MS : now + UNKNOWN_RESET_MS)
+  await startPause($, run, { until: Math.max(...over.map(wakeAt)), windows: over.map(w => w.kind) }, now)
+}
+
 async function startPause($: EngineInterface, run: Run, pause: Pause, now: number): Promise<Stop> {
   if (isLastWindow(run)) {
     await endRun($)
@@ -121,6 +134,7 @@ function armWake($: EngineInterface, until: number, now: number) {
 async function endRun($: EngineInterface) {
   cancelWake()
   await $.state.set(RUN, null)
+  await resetSubagents($)
 }
 
 async function wake($: EngineInterface, until: number) {
@@ -128,7 +142,7 @@ async function wake($: EngineInterface, until: number) {
   if (run === null || run.pause === null || run.pause.until !== until) return
   const next = resumed(run)
   await $.state.set(RUN, next)
-  await $.prompt.submit({ text: wakeText(run.pause, next) })
+  await $.prompt.submit({ text: wakeText(run.pause, next) + (await wakeCutOffs($)) })
 }
 
 // "your 5-hour usage window is", "your 5-hour and weekly usage windows are": always "usage window", since a bare
@@ -205,7 +219,13 @@ export const register: Register = on => {
   // CronCreate, a sleeping Bash command).
   on('tool.call', async ($, e, next) => {
     const run = await getRun($)
-    if (run === null || run.pause === null || (await $.clock.now()) >= run.pause.until) return next(e)
+    // Frogger's own $.tool.call (TaskStop at the hard stop) never reaches this hook: a plugin's own hooks skip it.
+    if (run === null) return next(e)
+    if (run.pause === null || (await $.clock.now()) >= run.pause.until) {
+      // The last usage window has its own soft stop (hooks/windows.ts): the run ends there instead of pausing.
+      const deny = isLastWindow(run) ? await capNotice($, e) : await softStop($, e)
+      return deny === undefined ? next(e) : { deny }
+    }
     return { deny: 'Frogger has paused this session until the usage window reopens, and wakes it by itself then.' }
   })
 
@@ -217,6 +237,7 @@ export const register: Register = on => {
     const cap = capFrom({ cap: e.cap, capConfirmed: e.capConfirmed })
     if ('deny' in cap) return cap
     await $.state.set(RUN, { goal, pause: null, window: 1, cap: cap.cap })
+    await resetSubagents($)
     return { result: `Frogger is on, for up to ${usageWindows(cap.cap)}. Goal: ${goal}` }
   })
 
@@ -226,9 +247,25 @@ export const register: Register = on => {
     return { result: 'Frogger is off: the run is over.' }
   })
 
+  // In the last usage window the soft stop ends the run (hooks/windows.ts), but not on a turn the user interrupted:
+  // they may want to talk, and the next turn that ends by itself ends it. Before that, it pauses.
+  on('turn.complete', async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId !== undefined) return result
+    const run = await getRun($)
+    if (run === null || !isLastWindow(run)) {
+      await pauseAtSoftStop($).catch(error => $.ui.log(`frogger: ${String(error)}`))
+      return result
+    }
+    const ended = e.isAborted ? undefined : await capEnd($).catch(error => void $.ui.log(`frogger: ${String(error)}`))
+    return ended === undefined ? result : { ...result, text: ended }
+  })
+
   on('turn.step', async function* ($, e, next) {
     const stop = await verdict($)
     if (stop === null) return yield* next(e)
+    // Off the request's path, as $.prompt.submit is: stop the sub-agents still working, noting them for the wake.
+    $.clock.after(0, () => void cutOff($, e.agentId).catch(error => $.ui.log(`frogger: ${String(error)}`)))
     const text = stop.ended ? endedText(stop, stop.ended) : pausedText(stop)
     yield { kind: 'text', index: 0, text }
     yield { kind: 'stop', stopReason: 'end_turn', usage: null }
@@ -236,19 +273,5 @@ export const register: Register = on => {
     // made-up response already ends the turn.
     if (e.agentId === undefined) await $.turn.abort({ turnId: e.turnId }).catch(() => undefined)
     return { turnId: e.turnId, index: e.index, answer: text, toolUses: [], stopReason: 'end_turn', usage: null }
-  })
-
-  // The cap (hooks/windows.ts): the last usage window's soft stop tells the main agent to report, and its turn's end
-  // ends the run.
-  on('tool.call', { tool: NOT_FROGGER }, async ($, e, next) => {
-    const notice = e.agentId === undefined ? await capNotice($, await hardStops($)) : undefined
-    return notice === undefined ? next(e) : { deny: notice }
-  })
-
-  // Not on a turn the user interrupted: they may want to talk, and the next turn that ends by itself ends the run.
-  on('turn.complete', { isAborted: false }, async ($, e, next) => {
-    const result = await next(e)
-    const ended = e.agentId === undefined ? await capEnd($, await hardStops($)) : undefined
-    return ended === undefined ? result : { ...result, text: ended }
   })
 }
