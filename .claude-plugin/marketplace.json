@@ -1,5 +1,6 @@
 {
   "name": "frogger",
+  "description": "Frogger: run a Claude Code session to its goal on a subscription without paying for overage",
   "owner": {
     "name": "Jonah Stephans"
   },
