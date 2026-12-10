@@ -15,7 +15,8 @@ const iso = (ms: number) => new Date(ms).toISOString()
 // (Claude Code can't read the account's usage), `envBroken` and `clockBroken` (a `$` call the guards make
 // fails, so the guard throws). `requests` are the requests that reached the model, `aborted` the turns the mod
 // cancelled, `submitted` the prompts it sent, `ran` the tool calls that ran. `forgetState()` stands for a new
-// process: the session's state reads empty until the mod writes it again; the store keeps what it held.
+// process: the session's state reads empty until the mod writes it again; the store keeps what it held, and
+// `sessionId` says which session the process runs.
 function world(
   on: On,
   options: { env?: Record<string, string>; store?: Record<string, unknown>; state?: Record<string, unknown> } = {},
@@ -33,6 +34,7 @@ function world(
     aborted: [] as string[],
     submitted: [] as string[],
     ran: [] as string[],
+    sessionId: SESSION,
     isStateForgotten: false,
     forgetState() {
       w.isStateForgotten = true
@@ -67,7 +69,7 @@ function world(
     earlier.delete(e.key)
     return next(e)
   })
-  on('session.id', () => ({ value: SESSION }))
+  on('session.id', () => ({ value: w.sessionId }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__frogger__${e.name}` } }))
   on('command.run', () => ({ text: '' }))
@@ -323,4 +325,68 @@ test('a reload that lands after the wake time wakes the session at once', async 
 
   expect(w.submitted).toHaveLength(1)
   expect(w.submitted[0]).toMatch(/your weekly usage window is open again/)
+})
+
+test('a paused run outlives a restart of the session (the Desktop app restarting), and wakes on time', async ($, on) => {
+  const w = world(on)
+  w.readings = SUBSCRIPTION
+  await start($)
+  await turnOn($, 'ship issue 412')
+  const reset = NOW + 2 * HOUR
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(reset) }]
+  await request($, 't1')
+
+  // The process restarts: the session's state is gone, and the session starts again under the same id.
+  w.forgetState()
+  await start($)
+  await w.clock.set(reset + 5 * MINUTE)
+
+  expect(w.submitted).toHaveLength(1)
+  expect(w.submitted[0]).toMatch(/your 5-hour usage window is open again/)
+  expect(w.submitted[0]).toContain('ship issue 412')
+  w.readings = [{ kind: 'five_hour', percentUsed: 98, resetsAt: iso(reset + 5 * HOUR) }]
+  expect((await request($, 't2')).answer).toMatch(/Frogger paused this session/)
+})
+
+test('a run ended before a restart stays ended after it', async ($, on) => {
+  const w = world(on)
+  w.readings = SUBSCRIPTION
+  await start($)
+  await turnOn($)
+  w.readings = [{ kind: 'five_hour', percentUsed: 96, resetsAt: iso(NOW + HOUR) }]
+  await request($, 't1')
+  await $.command.run({
+    command: 'frogger:frogger',
+    args: 'off',
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: true, columns: 120 },
+  })
+
+  w.forgetState()
+  await start($)
+  await w.clock.set(NOW + 2 * HOUR)
+  const response = await request($, 't2')
+
+  expect(w.submitted).toEqual([])
+  expect(response.answer).toBe('working')
+})
+
+test("a run another session saved doesn't start Frogger in this one", async ($, on) => {
+  const w = world(on)
+  w.readings = SUBSCRIPTION
+  w.sessionId = 'session-2'
+  await start($)
+  await turnOn($, 'not ours')
+  w.readings = [{ kind: 'five_hour', percentUsed: 99, resetsAt: iso(NOW + HOUR) }]
+  await request($, 't1')
+
+  // A new process for a different session, while the other session's run is still paused.
+  w.forgetState()
+  w.sessionId = SESSION
+  await start($)
+  await w.clock.set(NOW + 2 * HOUR)
+  const response = await request($, 't2')
+
+  expect(w.submitted).toEqual([])
+  expect(response.answer).toBe('working')
 })

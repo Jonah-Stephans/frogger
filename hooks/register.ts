@@ -1,5 +1,6 @@
 import type { Chunk, EngineInterface, Register, SessionRateLimit, Timer, TurnStepInput, TurnStepResult } from 'claude-code'
 import type { Pause, Run, WindowKind } from '../types'
+import { keepRun, takeBackRun } from './kept-run'
 import { letThrough, paused, sameWindowPausedText, woken } from './same-window'
 import { readUsage, startRefusal, TOOL_GUARD_FAILED_TEXT, UNCHECKED_PAUSED_TEXT, uncheckedPause, uncheckedWakeText } from './fail-closed'
 
@@ -104,7 +105,7 @@ async function verdict($: EngineInterface): Promise<Pause | null> {
   if (over === null) return startPause($, run, uncheckedPause(now), now)
   if (over.length === 0) {
     const after = letThrough(run)
-    if (run.pause !== null || run.sinceWake !== after.sinceWake) await $.state.set(RUN, after)
+    if (run.pause !== null || run.sinceWake !== after.sinceWake) await keepRun($, after)
     return null
   }
   const wakeAt = (w: (typeof over)[number]) => (w.resetsAt !== undefined ? w.resetsAt + AFTER_RESET_MS : now + UNKNOWN_RESET_MS)
@@ -113,7 +114,7 @@ async function verdict($: EngineInterface): Promise<Pause | null> {
 
 async function startPause($: EngineInterface, run: Run, pause: Pause, now: number) {
   const after = paused(run, pause)
-  await $.state.set(RUN, after)
+  await keepRun($, after)
   armWake($, pause.until, now)
   return after.pause ?? pause
 }
@@ -142,20 +143,20 @@ function armWake($: EngineInterface, until: number, now: number) {
 }
 
 async function rearmWake($: EngineInterface) {
-  const run = await getRun($)
+  const run = await takeBackRun($)
   if (run?.pause) armWake($, run.pause.until, await $.clock.now())
 }
 
 // Ends the run, its wait included.
 async function endRun($: EngineInterface) {
   cancelWake()
-  await $.state.set(RUN, null)
+  await keepRun($, null)
 }
 
 async function wake($: EngineInterface, until: number) {
   const run = await getRun($)
   if (run === null || run.pause === null || run.pause.until !== until) return
-  await $.state.set(RUN, woken(run))
+  await keepRun($, woken(run))
   await $.prompt.submit({ text: wakeText(run.pause, run.goal) })
 }
 
@@ -204,7 +205,8 @@ export const register: Register = on => {
         $.ui.log(`frogger: ${tool.name} not registered: ${String(error)}`)
       }
     }
-    // A reload drops the wake timer and keeps the run: arm it again from the saved deadline.
+    // A reload drops the wake timer and keeps the run, and a restart keeps it in the store: arm the wake again from
+    // the saved deadline.
     try {
       await rearmWake($)
     } catch (error) {
@@ -237,7 +239,7 @@ export const register: Register = on => {
     if (run !== null) return { result: `Frogger is already on, for: ${run.goal}` }
     const refusal = await startRefusal($)
     if (refusal !== null) return { deny: refusal }
-    await $.state.set(RUN, { goal, pause: null })
+    await keepRun($, { goal, pause: null })
     return { result: `Frogger is on. Goal: ${goal}` }
   })
 
