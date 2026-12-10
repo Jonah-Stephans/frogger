@@ -261,3 +261,79 @@ test('a machine asleep past the 24 hours ends the run as it wakes, before any re
   expect(w.logs.join('\n')).toMatch(/Frogger ended the run/)
   expect(w.stopped).toEqual(['b1'])
 })
+
+// Linux: the uevent files of /sys/class/power_supply, one after another (a ThinkPad's, with a wireless mouse whose
+// own battery is low).
+const linux = (o: { acOnline: 0 | 1; status: string; capacity: number }) =>
+  [
+    'DEVTYPE=power_supply',
+    'POWER_SUPPLY_NAME=AC',
+    'POWER_SUPPLY_TYPE=Mains',
+    `POWER_SUPPLY_ONLINE=${o.acOnline}`,
+    'DEVTYPE=power_supply',
+    'POWER_SUPPLY_NAME=BAT0',
+    'POWER_SUPPLY_TYPE=Battery',
+    `POWER_SUPPLY_STATUS=${o.status}`,
+    'POWER_SUPPLY_PRESENT=1',
+    'POWER_SUPPLY_TECHNOLOGY=Li-poly',
+    'POWER_SUPPLY_CYCLE_COUNT=148',
+    'POWER_SUPPLY_VOLTAGE_NOW=14850000',
+    'POWER_SUPPLY_POWER_NOW=7350000',
+    'POWER_SUPPLY_ENERGY_FULL_DESIGN=57000000',
+    'POWER_SUPPLY_ENERGY_FULL=51230000',
+    `POWER_SUPPLY_ENERGY_NOW=${Math.round(51230000 * o.capacity / 100)}`,
+    `POWER_SUPPLY_CAPACITY=${o.capacity}`,
+    'POWER_SUPPLY_CAPACITY_LEVEL=Normal',
+    'POWER_SUPPLY_MODEL_NAME=5B10W13930',
+    'POWER_SUPPLY_MANUFACTURER=SMP',
+    'POWER_SUPPLY_NAME=hidpp_battery_0',
+    'POWER_SUPPLY_TYPE=Battery',
+    'POWER_SUPPLY_SCOPE=Device',
+    'POWER_SUPPLY_STATUS=Discharging',
+    'POWER_SUPPLY_CAPACITY=5',
+    'POWER_SUPPLY_ONLINE=1',
+    '',
+  ].join('\n')
+
+// Windows: the mod's PowerShell line printing GetSystemPowerStatus, with Windows' line ends.
+const windows = (o: { line: string; percent: number; status: string }) =>
+  `PowerLineStatus=${o.line}\r\nBatteryPercent=${o.percent}\r\nBatteryChargeStatus=${o.status}\r\n`
+
+const OUTPUT: Record<Os, { low: string; lowCharging: string; above: string; none: string }> = {
+  macos: { low: MAC.low, lowCharging: MAC.lowCharging, above: MAC.half, none: "Now drawing from 'AC Power'\n" },
+  linux: {
+    low: linux({ acOnline: 0, status: 'Discharging', capacity: 8 }),
+    lowCharging: linux({ acOnline: 1, status: 'Charging', capacity: 8 }),
+    // Just above 10%, with the mouse's 5% beside it, which isn't the machine's.
+    above: linux({ acOnline: 0, status: 'Discharging', capacity: 12 }),
+    none: '',
+  },
+  windows: {
+    low: windows({ line: 'Offline', percent: 8, status: 'Low' }),
+    lowCharging: windows({ line: 'Online', percent: 8, status: 'Low, Charging' }),
+    above: windows({ line: 'Offline', percent: 12, status: 'Low' }),
+    none: windows({ line: 'Online', percent: 25500, status: 'NoSystemBattery' }),
+  },
+}
+
+// The program each system's battery command runs.
+const PROGRAM: Record<Os, RegExp> = { macos: /^pmset$/, linux: /^sh$/, windows: /^powershell(\.exe)?$/ }
+
+for (const os of ['macos', 'linux', 'windows'] as const) {
+  test(`on ${os} the battery command's output decides the pause`, async ($, on) => {
+    const w = world(on, os)
+    const clock = mock.clock(on, { now: NOW })
+    await turnOn($, clock)
+
+    const answers: string[] = []
+    for (const state of ['above', 'none', 'lowCharging', 'low'] as const) {
+      w.battery = OUTPUT[os][state]
+      await clock.advance(5 * MINUTE)
+      answers.push((await request($, state)).answer)
+    }
+
+    expect(w.batteryReads.every(argv => PROGRAM[os].test(argv[0] ?? ''))).toBe(true)
+    expect(answers.slice(0, 3)).toEqual(['working', 'working', 'working'])
+    expect(answers[3]).toMatch(/battery is below 10%/)
+  })
+}
