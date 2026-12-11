@@ -2,21 +2,35 @@ import type { Chunk, EngineInterface, Register, TurnStepInput, TurnStepResult } 
 import type { Pause, Run } from '../types'
 import { cancelRunTimer, endRun, getRun, isRunOn, keepRun, keepRunAtClose, setRunTimer, takeBackRun } from './run'
 import {
-  AFTER_RESET_MS,
   commandFrom,
   pairedText,
   runPairedCommand,
   scheduledPause,
   scheduledText,
+  soon,
   START_PROPERTIES,
   startedText,
   startTimeFrom,
   startWork,
+  waitingDeny,
   waitingText,
 } from './start'
 import { letThrough, paused, sameWindowPausedText, woken } from './same-window'
 import { startRefusal, TOOL_GUARD_FAILED_TEXT, UNCHECKED_PAUSED_TEXT, uncheckedPause, uncheckedWakeText } from './fail-closed'
-import { CAP_PROPERTIES, capEnd, capFrom, capNotice, capOf, endsRun, isLastWindow, nextWindow, usageWindows, windowText } from './windows'
+import {
+  AFTER_RESET_MS,
+  CAP_PROPERTIES,
+  capEnd,
+  capFrom,
+  capNotice,
+  capOf,
+  endsRun,
+  isLastWindow,
+  nextWindow,
+  usageWindows,
+  windowOf,
+  windowText,
+} from './windows'
 import { cutOff, isAnyWorking, resetSubagents, softStop, wakeCutOffs } from './subagents'
 import { overStop, readStop, type Over } from './stops'
 import { clockTime, windowsAre, windowsName } from './wording'
@@ -68,10 +82,11 @@ async function verdict($: EngineInterface): Promise<Stop | null> {
   if (run === null) return null
   const now = await $.clock.now()
   if (isInForce(run.pause, now)) return run.pause!
-  // A start whose wake was lost (a reload) starts now, and this request is judged as the run's first.
+  // A start whose wake was lost (the machine slept past it and someone typed first) starts from a timer, as
+  // `/frogger now` does, and this request is refused: the start's own prompt or command comes next.
   if (run.pause?.cause === 'scheduled') {
-    await wake($, run.pause.until)
-    return verdict($)
+    startSoon($, run.pause.until)
+    return run.pause
   }
   if (run.isTestStopSpent !== true) {
     const seconds = await testStopSeconds($)
@@ -160,16 +175,20 @@ async function wake($: EngineInterface, until: number) {
   const next = { ...woken(run), window: nextWindow(run) }
   if (await holdForBattery($, next)) return
   await keepRun($, next)
-  if (run.pause.cause === 'scheduled') return startWork($, next, startedText(next, (await $.clock.now()) - until))
+  if (run.pause.cause === 'scheduled') {
+    const now = await $.clock.now()
+    return startWork($, next, startedText(next, now, now - until))
+  }
   await $.prompt.submit({ text: wakeText(run.pause, next) + (await wakeCutOffs($)) })
 }
 
-// `now` decides whether a start time names its weekday; a guard that threw shows the time alone.
-function pausedText(pause: Pause, now = pause.until) {
+// `now` decides whether a start time names its weekday; a guard that threw shows the time alone. `isFirstStart`: the
+// run is still in usage window 1, so a pause on the first reply after a wake came at the run's start.
+function pausedText(pause: Pause, now = pause.until, isFirstStart = false) {
   if (pause.cause === 'unchecked') return UNCHECKED_PAUSED_TEXT
   if (pause.cause === 'battery') return BATTERY_PAUSED_TEXT
   if (pause.cause === 'scheduled') return waitingText(pause, now)
-  if (pause.isSameWindow === true) return sameWindowPausedText(pause)
+  if (pause.isSameWindow === true) return sameWindowPausedText(pause, isFirstStart)
   const [stop, reopens] = pause.windows.length > 1 ? ['their stops', 'they reopen'] : ['its stop', 'it reopens']
   return (
     `Frogger paused this session: ${windowsAre(pause.windows)} at ${stop}. Frogger wakes the session by itself ` +
@@ -196,11 +215,14 @@ const wakeText = (pause: Pause, run: Run) =>
 async function startNow($: EngineInterface) {
   const run = await getRun($)
   if (run?.pause?.cause !== 'scheduled') return { text: 'Frogger has no start waiting.' }
-  const { until } = run.pause
-  // From a timer: the start's prompt or command waits for the session to be idle, which this command holds up.
-  cancelRunTimer('wake')
-  setRunTimer('wake', $.clock.after(0, () => void wake($, until).catch(error => $.ui.log(`frogger: ${String(error)}`))))
+  startSoon($, run.pause.until)
   return { text: 'Frogger is starting the run now.' }
+}
+
+// Starts a run waiting for its start time (`until`) as soon as the hook asking for it is done, in place of its wake.
+function startSoon($: EngineInterface, until: number) {
+  cancelRunTimer('wake')
+  setRunTimer('wake', soon($, () => wake($, until)))
 }
 
 const TOOLS = [
@@ -247,7 +269,7 @@ export const register: Register = on => {
     await restartKeepAwake($, isOn).catch(error => $.ui.log(`frogger: keep-awake not restarted: ${String(error)}`))
     if (isOn) startBatteryCheck($)
     // A run that started at once and was restarted before its paired command ran.
-    if (isOn) $.clock.after(0, () => void runPairedCommand($).catch(error => $.ui.log(`frogger: ${String(error)}`)))
+    if (isOn) soon($, () => runPairedCommand($))
     return result
   })
 
@@ -293,9 +315,7 @@ export const register: Register = on => {
       return { ...result, context: [...(result.context ?? []), answer.tell] }
     }
     if (run.pause?.cause === 'battery') return { deny: BATTERY_TOOL_DENY }
-    if (run.pause?.cause === 'scheduled') {
-      return { deny: `${scheduledText(run.pause.until, await $.clock.now())} Nothing runs until then.` }
-    }
+    if (run.pause?.cause === 'scheduled') return { deny: waitingDeny(run.pause, await $.clock.now()) }
     return { deny: 'Frogger has paused this session until the usage window reopens, and wakes it by itself then.' }
   }).catch(async ($, e, next) => (next.called || !(await isRunOn($)) ? next(e) : { deny: TOOL_GUARD_FAILED_TEXT }))
 
@@ -314,14 +334,15 @@ export const register: Register = on => {
     const refusal = await startRefusal($)
     if (refusal !== null) return { deny: refusal }
     const pause = start.at === undefined ? null : scheduledPause(start.at)
-    await keepRun($, { goal, pause, window: 1, cap: cap.cap, ...(paired.command === undefined ? {} : { command: paired.command }) })
+    const isPending = pause !== null || paired.command !== undefined
+    await keepRun($, { goal, pause, window: 1, cap: cap.cap, ...(isPending ? { start: { command: paired.command } } : {}) })
     await resetSubagents($)
     const warning = await startKeepAwake($)
     startBatteryCheck($)
     // A scheduled run waits for its start; its next model request is refused, which ends this turn with the start
     // time shown. A paired command of a run that starts at once runs once this turn ends.
     if (pause !== null) armWake($, pause.until, now)
-    else if (paired.command !== undefined) $.clock.after(0, () => void runPairedCommand($).catch(error => $.ui.log(`frogger: ${String(error)}`)))
+    else if (paired.command !== undefined) soon($, () => runPairedCommand($))
     const isOn =
       pause === null
         ? `Frogger is on, for up to ${usageWindows(cap.cap)}. Goal: ${goal}`
@@ -355,7 +376,9 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     const stop = await verdict($)
     if (stop === null) return yield* next(e)
-    return yield* refuse($, e, stop.ended ? endedText(stop, stop.ended) : pausedText(stop, await $.clock.now()))
+    if (stop.ended) return yield* refuse($, e, endedText(stop, stop.ended))
+    const run = await getRun($)
+    return yield* refuse($, e, pausedText(stop, await $.clock.now(), run !== null && windowOf(run) === 1))
   }).catch(async function* ($, e, next) {
     // The guard threw: with a run on, the request is refused rather than sent.
     if (next.called || !(await isRunOn($))) return yield* next(e)

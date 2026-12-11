@@ -31,7 +31,17 @@ export function paused(run: Run, pause: Pause): Run {
 }
 
 // "your 5-hour usage window was already at its stop when it reopened": always "usage window", never bare "window".
-export function sameWindowPausedText(pause: Pause) {
+// `isFirstStart`: the wake was the run's start (hooks/start.ts), so the run hasn't used a usage window yet.
+export function sameWindowPausedText(pause: Pause, isFirstStart: boolean) {
+  if (isFirstStart) {
+    const many = pause.windows.length > 1
+    return (
+      `Frogger paused this session before the run's work began: ${windowsAre(pause.windows, true)} already at ` +
+      `${many ? 'their stops' : 'its stop'} when the run started. This doesn't count as one of the run's usage ` +
+      `windows. Frogger wakes the session by itself once ${many ? 'they reopen' : 'it reopens'}. Type /frogger off ` +
+      'to carry on now.'
+    )
+  }
   const many = pause.windows.length > 1
   const reached = many
     ? `${windowsAre(pause.windows, true)} already at their stops when they reopened`

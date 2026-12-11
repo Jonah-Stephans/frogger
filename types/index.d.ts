@@ -12,10 +12,13 @@ export type Pause = { until: number; windows: WindowKind[]; cause?: 'unchecked' 
 
 // A Frogger run, kept per session; `null` while Frogger is off. `isTestStopSpent`: the hand run's forced stop
 // (FROGGER_TEST_FORCE_STOP) has happened in this run. `sinceWake`: requests let through since the last wake, kept
-// until the first reply's numbers are in (hooks/same-window.ts). `command`: the slash command the user paired with
-// the goal, which Frogger runs when the run starts and then drops (hooks/start.ts). `window`, `cap` and `isCapTold`
-// belong to hooks/windows.ts.
-export type Run = { goal: string; pause: Pause | null; isTestStopSpent?: true; sinceWake?: number; command?: PairedCommand } & RunWindows
+// until the first reply's numbers are in (hooks/same-window.ts). `start`: set while the run's work hasn't started
+// (hooks/start.ts). `window`, `cap` and `isCapTold` belong to hooks/windows.ts.
+export type Run = { goal: string; pause: Pause | null; isTestStopSpent?: true; sinceWake?: number; start?: PendingStart } & RunWindows
+
+// A run whose work hasn't started yet: it waits for its start time, or for the turn that set it up to end. `command`:
+// the slash command the user paired with the goal, which Frogger runs when the work starts.
+export type PendingStart = { command?: PairedCommand }
 
 // A slash command as Frogger runs it: its name as the session lists it (a plugin's skill as `<plugin>:<name>`), and
 // everything typed after the name.

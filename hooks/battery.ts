@@ -157,8 +157,8 @@ async function check($: EngineInterface) {
 async function resume($: EngineInterface, run: Run) {
   const next = { ...run, pause: null }
   await keepRun($, next)
-  // A run held at its start: its paired command hasn't run yet.
-  if (next.command !== undefined) return startWork($, next, PLUGGED_IN_START_TEXT)
+  // A run held at its start: its work hasn't started yet.
+  if (next.start !== undefined) return startWork($, next, PLUGGED_IN_START_TEXT)
   await $.prompt.submit({ text: pluggedInText(next) + (await wakeCutOffs($)) })
 }
 

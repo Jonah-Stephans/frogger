@@ -10,6 +10,10 @@ import { overStop, readStop, UNREADABLE } from './stops'
 
 export const DEFAULT_CAP = 3
 
+// How long after a usage window's reset the session wakes, or a run set to start "at the reset" starts, so the first
+// request lands in the new usage window.
+export const AFTER_RESET_MS = 5 * 60_000
+
 export const windowOf = (run: Run) => run.window ?? 1
 export const capOf = (run: Run) => run.cap ?? DEFAULT_CAP
 

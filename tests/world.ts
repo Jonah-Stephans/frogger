@@ -58,7 +58,8 @@ export type World = ReturnType<typeof world>
 // or a sub-agent's id); `aborted` the turns the mod cancelled; `submitted` the prompts that got past the mod; `ran`
 // the tool calls that reached their tools (`<agentId>:<tool>` for a sub-agent's); `started` the background Bash
 // tasks (keep-awake) with their ids; `stopped` the task ids TaskStop reached; `batteryReads` the battery commands;
-// `commands` the commands that reached the engine (`available` the ones the session has); `tools` the tools registered; `logs` the transcript lines.
+// `commands` the commands that reached the engine (`available` the ones the session has); `tools` the tools
+// registered; `logs` the transcript lines.
 export function world(on: On, options: WorldOptions = {}) {
   const env = options.env ?? {}
   const os = options.os ?? 'macos'

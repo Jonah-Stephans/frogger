@@ -61,7 +61,7 @@ test('at its start time the run starts in usage window 1 with a prompt toward th
   await w.clock.set(SEVEN_TWENTY)
 
   expect(w.submitted).toHaveLength(1)
-  expect(w.submitted[0]).toMatch(/^Frogger started this run, in usage window 1 of 3\. Start the work: write the teaser/)
+  expect(w.submitted[0]).toMatch(/^Frogger started this run at 7:20 AM, in usage window 1 of 3\. Start the work: write the teaser/)
   expect((await request($, 't2')).answer).toBe('working')
 })
 
@@ -73,7 +73,7 @@ test('a paired command is run by Frogger at the start time, as if the user typed
 
   expect(ranCommands(w)).toEqual([{ command: 'pretend-this-matters', args: 'more-than-anything a frogger teaser' }])
   expect(w.submitted).toEqual([])
-  expect(w.logs).toContain('Frogger started this run, in usage window 1 of 3.')
+  expect(w.logs).toContain('Frogger started this run at 7:20 AM, in usage window 1 of 3.')
 })
 
 test("a plugin's skill is found by the name the user types", async ($, on) => {
@@ -212,7 +212,9 @@ test('a session closed overnight and opened within 6 hours of the start time sta
   await w.clock.settle()
 
   expect(w.submitted).toHaveLength(1)
-  expect(w.submitted[0]).toMatch(/^Frogger started this run 2 hours 10 minutes late \(this machine slept or the session was closed\), in usage window 1 of 3/)
+  expect(w.submitted[0]).toMatch(
+    /^Frogger started this run at 9:30 AM, 2 hours 10 minutes late \(this machine slept or the session was closed\), in usage window 1 of 3/,
+  )
 })
 
 test('a session opened more than 6 hours after its start time finds the run ended', async ($, on) => {
@@ -250,7 +252,9 @@ test('a usage window already at its stop when the run starts does not count as o
 
   const reset = SEVEN_TWENTY + HOUR
   w.readings = [{ kind: 'five_hour', percentUsed: 97, resetsAt: iso(reset) }]
-  expect((await request($, 't2')).answer).toMatch(/already at its stop when it reopened/)
+  expect((await request($, 't2')).answer).toMatch(
+    /^Frogger paused this session before the run's work began: your 5-hour usage window was already at its stop when the run started\. This doesn't count/,
+  )
   w.readings = [{ kind: 'five_hour', percentUsed: 0, resetsAt: iso(reset + 5 * HOUR) }]
   await w.clock.set(reset + 5 * MINUTE)
 
@@ -276,3 +280,43 @@ for (const surface of ['terminal', 'desktop'] as const) {
     await ui.unmount()
   })
 }
+
+test('a start whose wake was lost starts from a timer when someone types after its start time', async ($, on) => {
+  const command = { name: 'no-comments', args: 'src/' }
+  const pause = { until: SEVEN_TWENTY, windows: [], cause: 'scheduled' }
+  const w = world(on, { now: SEVEN_TWENTY + 20 * MINUTE, earlierState: { run: { goal: 'g', pause, start: { command } } } })
+
+  const refused = await request($, 't1')
+  expect(refused.answer).toBe('Frogger is starting this run now.')
+  expect(w.requests).toEqual([])
+  await w.clock.settle()
+
+  expect(ranCommands(w)).toEqual([{ command: 'no-comments', args: 'src/' }])
+  expect(w.logs).toContain('Frogger started this run at 7:40 AM, 20 minutes late (this machine slept or the session was closed), in usage window 1 of 3.')
+  expect((await request($, 't2')).answer).toBe('working')
+})
+
+test('a scheduled run with no paired command, held for the battery at its start, gets the start message once plugged in', async ($, on) => {
+  const w = world(on)
+  await schedule($, w)
+
+  w.battery = MAC.low
+  await w.clock.set(SEVEN_TWENTY)
+  w.battery = MAC.pluggedIn
+  await w.clock.set(SEVEN_TWENTY + 3 * MINUTE)
+
+  expect(w.submitted).toEqual(['Frogger started this run: this machine is plugged in again. Start the work: write the teaser: done when it is published'])
+})
+
+test('a restart after the start time but before the paired command ran runs it then', async ($, on) => {
+  const command = { name: 'no-comments', args: 'src/' }
+  const w = world(on, { earlierState: { run: { goal: 'g', pause: null, start: { command } } } })
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await w.clock.settle()
+
+  expect(ranCommands(w)).toEqual([{ command: 'no-comments', args: 'src/' }])
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await w.clock.settle()
+  expect(ranCommands(w)).toHaveLength(1)
+})
