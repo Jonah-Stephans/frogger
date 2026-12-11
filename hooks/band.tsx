@@ -5,6 +5,7 @@ import { cantKeepAwake } from './keep-awake'
 import { getRun } from './run'
 import { isWrappingUp } from './subagents'
 import { capOf, nextWindow, windowText } from './windows'
+import { clockTime } from './wording'
 
 // The band (dotfiles#102, its form decided in docs/band.md): while a run is on, a label at the right of the prompt
 // footer, after the engine's own mode labels ("focus", "memory paused"), says what Frogger is doing. It takes no rows
@@ -18,6 +19,7 @@ function words(run: Run, now: number, isAtSoftStop: boolean) {
   if (isInForce(run.pause, now)) {
     // A battery pause's `until` is when the run ends unplugged, not a wake.
     if (run.pause!.cause === 'battery') return ' paused until plugged in'
+    if (run.pause!.cause === 'scheduled') return ` starts at ${clockTime(run.pause!.until, now)}`
     return ` paused until ${clockTime(run.pause!.until, now)}, then usage window ${nextWindow(run)} of ${capOf(run)}`
   }
   return ` ${isAtSoftStop ? 'wrapping up' : 'working'}, ${windowText(run)}`
@@ -25,25 +27,6 @@ function words(run: Run, now: number, isAtSoftStop: boolean) {
 
 // The one part in yellow: Frogger still guards the limits, but a sleeping machine wakes the session late.
 const warningText = (cant: NonNullable<CantKeepAwake>) => `, can't keep ${cant.os === null ? 'this computer' : MACHINE[cant.os]} awake`
-
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-
-// A clock time in the user's local time and format, as the mod's runtime has them (its time zone and LANG's locale:
-// "3:40 PM" in en-US, "15:40" in en-GB), with the weekday when it isn't today ("Fri 3:40 PM"), as a weekly wait can
-// be days long. Without Intl, a 12-hour time.
-function clockTime(at: number, now: number) {
-  const date = new Date(at)
-  const isToday = date.toDateString() === new Date(now).toDateString()
-  try {
-    const text = date.toLocaleString(undefined, { ...(isToday ? {} : { weekday: 'short' }), hour: 'numeric', minute: '2-digit' })
-    // Some locales put a narrow or no-break space before AM/PM; the terminal draws a plain one more reliably.
-    return text.replace(/[\u202f\u00a0]/g, ' ')
-  } catch {
-    const h = date.getHours()
-    const time = `${h % 12 || 12}:${String(date.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
-    return isToday ? time : `${WEEKDAYS[date.getDay()]} ${time}`
-  }
-}
 
 export function registerBand(on: On) {
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {

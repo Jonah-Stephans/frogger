@@ -4,16 +4,22 @@ export type WindowKind = 'five_hour' | 'seven_day'
 // A pause: the windows over their stops and when the session wakes, in `$.clock.now()` milliseconds. `cause`
 // 'unchecked': Frogger couldn't check the usage (unreadable, or a guard threw), so no window is named and it
 // looks again soon; 'battery': the machine is on battery below 10% (hooks/battery.ts), so no window is named and
-// `until` is when the run ends if it is still unplugged.
+// `until` is when the run ends if it is still unplugged; 'scheduled': the run hasn't started yet (hooks/start.ts),
+// so no window is named and `until` is its start time.
 // `isSameWindow`: the pause came on the first reply after a wake (another session had used the new window), so
 // the run is still in the usage window it was in.
-export type Pause = { until: number; windows: WindowKind[]; cause?: 'unchecked' | 'battery'; isSameWindow?: true }
+export type Pause = { until: number; windows: WindowKind[]; cause?: 'unchecked' | 'battery' | 'scheduled'; isSameWindow?: true }
 
 // A Frogger run, kept per session; `null` while Frogger is off. `isTestStopSpent`: the hand run's forced stop
 // (FROGGER_TEST_FORCE_STOP) has happened in this run. `sinceWake`: requests let through since the last wake, kept
-// until the first reply's numbers are in (hooks/same-window.ts). `window`, `cap` and `isCapTold` belong to
-// hooks/windows.ts.
-export type Run = { goal: string; pause: Pause | null; isTestStopSpent?: true; sinceWake?: number } & RunWindows
+// until the first reply's numbers are in (hooks/same-window.ts). `command`: the slash command the user paired with
+// the goal, which Frogger runs when the run starts and then drops (hooks/start.ts). `window`, `cap` and `isCapTold`
+// belong to hooks/windows.ts.
+export type Run = { goal: string; pause: Pause | null; isTestStopSpent?: true; sinceWake?: number; command?: PairedCommand } & RunWindows
+
+// A slash command as Frogger runs it: its name as the session lists it (a plugin's skill as `<plugin>:<name>`), and
+// everything typed after the name.
+export type PairedCommand = { name: string; args: string }
 
 // The usage window the run is in (from 1), the most it may use (3 unless the user chose), and whether the agent
 // has been told that the last one is at its soft stop. Absent on a run an older Frogger started: read through

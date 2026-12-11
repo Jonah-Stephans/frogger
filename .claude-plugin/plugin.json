@@ -1,6 +1,6 @@
 {
   "name": "frogger",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Runs a Claude Code session to its goal on a subscription: stops short of the 5-hour and weekly limits and wakes the session when the usage window reopens",
   "author": {
     "name": "Jonah Stephans"

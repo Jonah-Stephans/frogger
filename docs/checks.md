@@ -193,6 +193,22 @@ Needs a Windows laptop with Git for Windows (Claude Code's Bash tool runs Git Ba
 
 Result: not run yet.
 
+## Scheduled start, macOS terminal (done 2026-12-10)
+
+Claude Code 2.1.325 in a Herdr scratch space, Haiku, this build by `--plugin-dir`, with a test plugin whose one skill
+is marked `disable-model-invocation: true` (it replies `FLAGGED-SKILL-RAN <args>`). First prompt:
+`/frogger in 2 minutes /spike-cmd:flagged teaser. Done means the flagged skill has replied.`
+
+- The agent called `frogger_start` with `startAt: "+2"` and `command: "/spike-cmd:flagged teaser"`. The result read
+  "Frogger starts this run at 10:21 PM", and the turn ended on the refusal "Nothing runs until then. Type /frogger
+  now to start it now, or /frogger off to cancel it." The footer read `Frogger starts at 10:21 PM`, and
+  `pmset -g assertions` showed Frogger's caffeinate.
+- At 10:21 the transcript showed `Frogger started this run, in usage window 1 of 3.`, then `❯ /spike-cmd:flagged
+  teaser` as if typed, and the skill replied `FLAGGED-SKILL-RAN teaser`. The footer moved to `Frogger working,
+  usage window 1 of 3`.
+
+Still to check: the same in the Desktop app, and a wait overnight (Desktop waits are proven to 65 minutes).
+
 ## Desktop app on the other device
 
 The Desktop app on Jonah's other Mac, signed in to his other subscription. This covers installing on a setup that

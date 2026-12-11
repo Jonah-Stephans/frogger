@@ -40,6 +40,28 @@ Or say "frogger this" partway through a session to hand over the job already und
 Before it starts, the agent makes sure it knows what "done" means and asks you if your prompt doesn't say. It
 decides on its own when the goal is met and ends the run. You don't write a check command.
 
+When you pair a command with the goal (`/pk-implements 412`), Frogger runs that command itself, as if you typed it.
+So a skill that only runs when typed (`disable-model-invocation: true`) works with Frogger too.
+
+## Start it later
+
+Give a start time and the run waits for it:
+
+```
+/frogger at 7:20am /pretend-this-matters more-than-anything a launch teaser
+/frogger at 7:20 tomorrow, up to 2 usage windows, get the test suite green
+/frogger at the reset /pk-implements 412
+```
+
+The agent asks its questions now, so nobody needs to be there at the start. Until then nothing reaches the model,
+the machine is kept awake, and the footer says `Frogger starts at 7:20 AM`. At the start time Frogger runs your
+command, or prompts the agent toward the goal. "At the reset" starts 5 minutes after your 5-hour usage window
+resets, so the run begins with a full one. The wait doesn't count toward the cap.
+
+`/frogger now` starts it early; `/frogger off` cancels it. A start can be up to 7 days off. The session has to
+stay open: if it was closed, or the machine slept, the run starts when the session is back, up to 6 hours past its
+start time, and says how late it is.
+
 ## Turn it off
 
 Type `/frogger off`. It works at any time, mid-turn too, and costs no model call. Use it when you'd rather keep

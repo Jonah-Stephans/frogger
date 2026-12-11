@@ -58,7 +58,7 @@ export type World = ReturnType<typeof world>
 // or a sub-agent's id); `aborted` the turns the mod cancelled; `submitted` the prompts that got past the mod; `ran`
 // the tool calls that reached their tools (`<agentId>:<tool>` for a sub-agent's); `started` the background Bash
 // tasks (keep-awake) with their ids; `stopped` the task ids TaskStop reached; `batteryReads` the battery commands;
-// `commands` the commands that reached the engine; `tools` the tools registered; `logs` the transcript lines.
+// `commands` the commands that reached the engine (`available` the ones the session has); `tools` the tools registered; `logs` the transcript lines.
 export function world(on: On, options: WorldOptions = {}) {
   const env = options.env ?? {}
   const os = options.os ?? 'macos'
@@ -87,6 +87,8 @@ export function world(on: On, options: WorldOptions = {}) {
     stopped: [] as string[],
     batteryReads: [] as string[][],
     commands: [] as { command: string; args: string }[],
+    // The slash commands the session has, as `$.command.list` names them (a plugin's skills under `<plugin>:<name>`).
+    available: ['frogger:frogger', 'no-comments', 'pretend-this-matters', 'pagekeeper:pk-implements'],
     tools: [] as string[],
     logs: [] as string[],
     isStateForgotten: false,
@@ -149,6 +151,9 @@ export function world(on: On, options: WorldOptions = {}) {
 
   on('agent.list', () => ({ value: w.agents }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.list', () => ({
+    value: w.available.map(name => ({ name, description: name, source: name.includes(':') ? 'plugin' : 'user' })),
+  }))
   on('command.run', (_, e) => {
     w.commands.push({ command: e.command, args: e.args })
     return { text: '' }

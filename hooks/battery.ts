@@ -3,6 +3,7 @@ import type { Pause, Run } from '../types'
 import { os, type Os } from './keep-awake'
 import { cancelRunTimer, endRun, getRun, keepRun, runTimer, setRunTimer } from './run'
 import { wakeCutOffs } from './subagents'
+import { startWork } from './start'
 import { windowText } from './windows'
 
 // A dead battery never ends a run in the middle of a write (dotfiles#101). While a run is on, Frogger reads the
@@ -108,6 +109,8 @@ const pluggedInText = (run: Run) =>
   `Frogger woke this session: this machine is plugged in again, and the run is in ${windowText(run)}. Carry on ` +
   `toward the goal: ${run.goal}`
 
+const PLUGGED_IN_START_TEXT = 'Frogger started this run: this machine is plugged in again.'
+
 export const BATTERY_TOOL_DENY =
   'Frogger has paused this session until this machine is plugged in, and wakes it by itself then.'
 
@@ -154,6 +157,8 @@ async function check($: EngineInterface) {
 async function resume($: EngineInterface, run: Run) {
   const next = { ...run, pause: null }
   await keepRun($, next)
+  // A run held at its start: its paired command hasn't run yet.
+  if (next.command !== undefined) return startWork($, next, PLUGGED_IN_START_TEXT)
   await $.prompt.submit({ text: pluggedInText(next) + (await wakeCutOffs($)) })
 }
 

@@ -44,3 +44,31 @@ A session that comes back later finds the run ended, through the same end as `/f
 and its saved copy deleted, with one line in the transcript saying why. Every session start also deletes other
 sessions' saved runs past the same limit, so the store doesn't fill with runs nobody resumes. A copy saved by a
 Frogger older than this rule has no save time and counts from its planned wake alone; with no pause, it is ended.
+
+## A run can start later, and Frogger runs the paired command
+
+`/frogger at 7:20am <goal>` turns the run on now and starts it at 7:20 (`hooks/start.ts`). The wait is a pause
+whose wake is the start time (`cause: 'scheduled'`), so everything a pause has covers it: no model request, the
+self-wake, keep-awake, the battery check at the wake, a restart, and the 6 hours a closed session keeps its run. It
+names no usage window, so it doesn't count toward the cap, and the start is a wake: a usage window already at its
+stop then pauses the run without using one up.
+
+- **Frogger reads the time**, not the agent. The agent passes the user's words in one of four forms (`07:20`,
+  `2026-12-11 07:20`, `+90`, `reset`) and Frogger finds the time in the user's time zone. The agent knows the date
+  but not the time of day, and time-zone arithmetic is where it would slip.
+- **"At the reset"** starts 5 minutes after the 5-hour usage window resets, so the run gets a full one.
+- **A late start** (the session closed, the machine slept) still starts, within the same 6 hours as any wake, and
+  its first line says how late. Past them the run is ended, as for any closed session.
+- **`/frogger now`** starts a waiting run early; `/frogger off` cancels it.
+
+Frogger runs the slash command the user paired with the goal (`/frogger /pk-implements 412`) itself, with
+`$.command.run`, whenever the run starts, at once or later. A skill marked `disable-model-invocation: true` refuses
+the agent's Skill tool ("It runs only when you type it at the prompt") but runs through `$.command.run`: a spike on
+2026-12-10 (Claude Code 2.1.325, terminal) ran such a skill from a timer, from an idle session and again
+mid-conversation, with the line shown in the transcript as if typed. The command is checked against the session's
+commands when the run is set up, so a typo is caught then.
+
+A wake doesn't run the command again (Jonah chose this on 2026-12-10). It would restart the skill from its first
+step, which for a skill that sets things up (a worktree, a branch) does the setup twice. The skill's instructions
+are already in the conversation, and Claude Code keeps an invoked skill's instructions through compaction, so the
+agent carries on from them after a wake.
